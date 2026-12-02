@@ -182,10 +182,13 @@ class MelSpectrogram(nn.Module):
             It will be automatically broadcast to the right shape
         """
         x = broadcast_dim(x)
+        # older PyTorch has no CPU half kernel for matmul: compute half input in float32
+        if x.device.type == "cpu" and x.dtype in (torch.float16, torch.bfloat16):
+            return self.forward(x.float()).to(x.dtype)
 
         spec = self.stft(x, output_format="Magnitude") ** self.power
 
-        melspec = torch.matmul(self.mel_basis, spec)
+        melspec = torch.matmul(self.mel_basis.to(spec.dtype), spec)
         return melspec
 
     def extra_repr(self) -> str:
@@ -266,8 +269,9 @@ class MFCC(nn.Module):
         for the original implmentation.
         """
 
-        log_spec = 10.0 * torch.log10(torch.max(S, self.amin))
-        log_spec -= 10.0 * torch.log10(torch.max(self.amin, self.ref))
+        amin, ref = self.amin.to(S.dtype), self.ref.to(S.dtype)
+        log_spec = 10.0 * torch.log10(torch.max(S, amin))
+        log_spec -= 10.0 * torch.log10(torch.max(amin, ref))
         if self.top_db is not None:
             if self.top_db < 0:
                 raise ParameterError("top_db must be non-negative")
@@ -319,6 +323,9 @@ class MFCC(nn.Module):
             3. ``(num_audio, 1, len_audio)``
             It will be automatically broadcast to the right shape
         """
+        # older PyTorch has no CPU half kernel for log10: compute half input in float32
+        if x.device.type == "cpu" and x.dtype in (torch.float16, torch.bfloat16):
+            return self.forward(x.float()).to(x.dtype)
 
         x = self.melspec_layer(x)
         x = self._power_to_db(x)
