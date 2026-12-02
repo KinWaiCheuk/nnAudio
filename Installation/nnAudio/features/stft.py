@@ -272,6 +272,9 @@ class STFT(STFTBase):
 
         """
         output_format = output_format or self.output_format
+        # older PyTorch has no CPU half kernels for padding, conv1d and sqrt: compute half input in float32
+        if x.device.type == "cpu" and x.dtype in (torch.float16, torch.bfloat16):
+            return self.forward(x.float(), output_format).to(x.dtype)
         self.num_samples = x.shape[-1]
 
         x = broadcast_dim(x)
@@ -287,9 +290,9 @@ class STFT(STFTBase):
                 padding = nn.ReflectionPad1d(self.pad_amount)
 
             x = padding(x)
-        spec_imag = conv1d(x, self.wsin, stride=self.stride)
+        spec_imag = conv1d(x, self.wsin.to(x.dtype), stride=self.stride)
         spec_real = conv1d(
-            x, self.wcos, stride=self.stride
+            x, self.wcos.to(x.dtype), stride=self.stride
         )  # Doing STFT by using conv1d
 
         # remove redundant parts

@@ -39,19 +39,9 @@ def blackmanharris(monkeypatch):
 mfcc_cases = [(torch.float16, 0.3, 3e-3), (torch.bfloat16, 1.0, 6e-2)]
 
 
-def cpu_has_reflect_pad(dtype):
-    try:
-        torch.nn.functional.pad(torch.zeros(1, 1, 4, dtype=dtype), (2, 2), mode="reflect")
-    except RuntimeError:
-        return False
-    return True
-
-
 @pytest.mark.parametrize("dtype, amplitude, tolerance", mfcc_cases)
 @pytest.mark.parametrize("device", [*device_args])
 def test_mfcc_half(device, dtype, amplitude, tolerance):
-    if device == "cpu" and not cpu_has_reflect_pad(dtype):
-        pytest.skip(f"this PyTorch has no CPU reflection padding for {dtype}")
     signal = (x * amplitude).to(device).unsqueeze(0)
     ref = MFCC(sr=sr).to(device)(signal)
     out = MFCC(sr=sr).to(device).to(dtype)(signal.to(dtype))
