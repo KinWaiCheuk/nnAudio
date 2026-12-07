@@ -266,6 +266,25 @@ def test_cqt_2010_v2_linear(device):
     assert np.allclose(X.cpu(), ground_truth, rtol=1e-3, atol=1e-3)
 
 
+@pytest.mark.parametrize("hop", [1024, 1148, 1280])
+def test_cqt_2010_v2_octave_hop_alignment(hop):
+    options = dict(sr=48000, n_bins=108, pad_mode="constant",
+                   output_format="Complex", verbose=False)
+    x = torch.randn(131073, generator=torch.Generator().manual_seed(139))
+    actual = CQT2010v2(hop_length=hop, **options)(x)
+    assert actual.shape == (1, 108, 1 + len(x) // hop, 2)
+
+    # Move an interior frame onto the reference grid without changing its audio.
+    # Hop 256 has an integer stride at every octave.
+    frame = len(x) // (2 * hop)
+    center = frame * hop
+    shift = -center % 256
+    shifted = torch.nn.functional.pad(x, (shift, 0))
+    reference = CQT2010v2(hop_length=256, **options)(shifted)
+    torch.testing.assert_close(actual[:, :, frame], reference[:, :, (center + shift) // 256],
+                               rtol=1e-4, atol=1e-5)
+
+
 if torch.cuda.is_available():
     x = torch.randn((4, 44100)).to(
         f"cuda:{gpu_idx}"
