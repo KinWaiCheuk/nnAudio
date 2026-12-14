@@ -105,7 +105,7 @@ def downsampling_by_n(x, filterKernel, n):
     """
 
     padding = int((filterKernel.shape[-1] - 1) // 2)
-    x = conv1d(x, filterKernel, stride=(n,), padding=(padding,))
+    x = conv1d(x, filterKernel.to(x.dtype), stride=(n,), padding=(padding,))
     return x
 
 
@@ -524,8 +524,8 @@ def get_cqt_complex(x, cqt_kernels_real, cqt_kernels_imag, hop_length, padding):
         x = torch.nn.functional.pad(
             x, (cqt_kernels_real.shape[-1] // 2, cqt_kernels_real.shape[-1] // 2)
         )
-    CQT_real = conv1d(x, cqt_kernels_real, stride=hop_length)
-    CQT_imag = -conv1d(x, cqt_kernels_imag, stride=hop_length)
+    CQT_real = conv1d(x, cqt_kernels_real.to(x.dtype), stride=hop_length)
+    CQT_imag = -conv1d(x, cqt_kernels_imag.to(x.dtype), stride=hop_length)
 
     return torch.stack((CQT_real, CQT_imag), -1)
 
@@ -553,13 +553,15 @@ def get_cqt_complex2(
             x, (cqt_kernels_real.shape[-1] // 2, cqt_kernels_real.shape[-1] // 2)
         )
 
+    cqt_kernels_real = cqt_kernels_real.to(x.dtype)
+    cqt_kernels_imag = cqt_kernels_imag.to(x.dtype)
     if wcos == None or wsin == None:
         CQT_real = conv1d(x, cqt_kernels_real, stride=hop_length)
         CQT_imag = -conv1d(x, cqt_kernels_imag, stride=hop_length)
 
     else:
-        fourier_real = conv1d(x, wcos, stride=hop_length)
-        fourier_imag = conv1d(x, wsin, stride=hop_length)
+        fourier_real = conv1d(x, wcos.to(x.dtype), stride=hop_length)
+        fourier_imag = conv1d(x, wsin.to(x.dtype), stride=hop_length)
         # Multiplying input with the CQT kernel in freq domain
         CQT_real, CQT_imag = complex_mul(
             (cqt_kernels_real, cqt_kernels_imag), (fourier_real, fourier_imag)
