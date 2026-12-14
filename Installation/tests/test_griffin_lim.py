@@ -1,0 +1,39 @@
+import pytest
+import numpy as np
+import torch
+import librosa
+
+from nnAudio.features import STFT, Griffin_Lim
+
+n_fft = 1024
+hop_length = 256
+
+example_y, example_sr = librosa.load(librosa.example("vibeace", hq=False), duration=3)
+
+
+def spectral_convergence(y, S):
+    """||S - |STFT(y)||| / ||S||, the error measure Griffin-Lim minimises."""
+    S_hat = np.abs(librosa.stft(y, n_fft=n_fft, hop_length=hop_length))
+    frames = min(S.shape[-1], S_hat.shape[-1])
+    return np.linalg.norm(S[:, :frames] - S_hat[:, :frames]) / np.linalg.norm(S)
+
+
+@pytest.mark.parametrize("batch", [1, 3])
+def test_griffin_lim_reconstruction(batch):
+    torch.manual_seed(0)
+    x = torch.tensor(example_y).unsqueeze(0).repeat(batch, 1)
+    S = STFT(n_fft=n_fft, hop_length=hop_length, output_format="Magnitude", verbose=False)(x)
+    y = Griffin_Lim(n_fft=n_fft, hop_length=hop_length, n_iter=32)(S)
+
+    assert y.shape[0] == batch
+    assert torch.isfinite(y).all()
+
+    S_np = S[0].numpy()
+    # Reference: librosa's fast Griffin-Lim with the same settings.
+    y_ref = librosa.griffinlim(S_np, n_iter=32, hop_length=hop_length, n_fft=n_fft, random_state=0)
+    sc_ref = spectral_convergence(y_ref, S_np)
+    for b in range(batch):
+        sc = spectral_convergence(y[b].numpy(), S_np)
+        # Random phase alone gives roughly 1.0; 32 fast-GL iterations land far below.
+        assert sc < 0.3
+        assert sc < 1.5 * sc_ref

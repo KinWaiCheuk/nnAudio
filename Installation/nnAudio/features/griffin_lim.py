@@ -93,26 +93,25 @@ class Griffin_Lim(nn.Module):
             S.dim() == 3
         ), "Please make sure your input is in the shape of (batch, freq_bins, timesteps)"
 
-        # Initializing Random Phase
-        rand_phase = torch.randn(*S.shape, device=self.device)
-        angles = torch.empty((*S.shape, 2), device=self.device)
-        angles[:, :, :, 0] = torch.cos(2 * np.pi * rand_phase)
-        angles[:, :, :, 1] = torch.sin(2 * np.pi * rand_phase)
+        window = self.w.to(S.device)
 
-        # Initializing the rebuilt magnitude spectrogram
-        rebuilt = torch.zeros(*angles.shape, device=self.device)
+        # Initializing Random Phase
+        rand_phase = torch.rand(*S.shape, device=S.device)
+        angles = torch.polar(torch.ones_like(S), 2 * np.pi * rand_phase)
+
+        # Initializing the rebuilt complex spectrogram
+        rebuilt = torch.zeros_like(angles)
 
         for _ in range(self.n_iter):
-            tprev = rebuilt  # Saving previous rebuilt magnitude spec
+            tprev = rebuilt  # Saving previous rebuilt complex spec
 
             # spec2wav conversion
-            #             print(f'win_length={self.win_length}\tw={self.w.shape}')
             inverse = torch.istft(
-                S.unsqueeze(-1) * angles,
+                S * angles,
                 self.n_fft,
                 self.hop_length,
                 win_length=self.win_length,
-                window=self.w,
+                window=window,
                 center=self.center,
             )
             # wav2spec conversion
@@ -121,28 +120,25 @@ class Griffin_Lim(nn.Module):
                 self.n_fft,
                 self.hop_length,
                 win_length=self.win_length,
-                window=self.w,
+                window=window,
+                center=self.center,
                 pad_mode=self.pad_mode,
+                return_complex=True,
             )
 
             # Phase update rule
-            angles[:, :, :] = (
-                rebuilt[:, :, :]
-                - (self.momentum / (1 + self.momentum)) * tprev[:, :, :]
-            )
+            angles = rebuilt - (self.momentum / (1 + self.momentum)) * tprev
 
             # Phase normalization
-            angles = angles.div(
-                torch.sqrt(angles.pow(2).sum(-1)).unsqueeze(-1) + 1e-16
-            )  # normalizing the phase
+            angles = angles / (angles.abs() + 1e-16)
 
         # Using the final phase to reconstruct the waveforms
         inverse = torch.istft(
-            S.unsqueeze(-1) * angles,
+            S * angles,
             self.n_fft,
             self.hop_length,
             win_length=self.win_length,
-            window=self.w,
+            window=window,
             center=self.center,
         )
         return inverse
