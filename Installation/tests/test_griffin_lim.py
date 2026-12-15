@@ -2,7 +2,9 @@ import pytest
 import numpy as np
 import torch
 import librosa
+import sys
 
+sys.path.insert(0, "./")
 from nnAudio.features import STFT, Griffin_Lim
 
 n_fft = 1024
@@ -18,14 +20,17 @@ def spectral_convergence(y, S):
     return np.linalg.norm(S[:, :frames] - S_hat[:, :frames]) / np.linalg.norm(S)
 
 
+# STFT keeps the waveform's dtype, so Griffin_Lim must handle float64 as well as float32
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64], ids=str)
 @pytest.mark.parametrize("batch", [1, 3])
-def test_griffin_lim_reconstruction(batch):
+def test_griffin_lim_reconstruction(batch, dtype):
     torch.manual_seed(0)
-    x = torch.tensor(example_y).unsqueeze(0).repeat(batch, 1)
+    x = torch.tensor(example_y, dtype=dtype).unsqueeze(0).repeat(batch, 1)
     S = STFT(n_fft=n_fft, hop_length=hop_length, output_format="Magnitude", verbose=False)(x)
     y = Griffin_Lim(n_fft=n_fft, hop_length=hop_length, n_iter=32)(S)
 
     assert y.shape[0] == batch
+    assert y.dtype == dtype
     assert torch.isfinite(y).all()
 
     S_np = S[0].numpy()

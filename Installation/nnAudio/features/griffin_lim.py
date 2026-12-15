@@ -96,7 +96,7 @@ class Griffin_Lim(nn.Module):
         window = self.w.to(S.device)
 
         # Initializing Random Phase
-        rand_phase = torch.rand(*S.shape, device=S.device)
+        rand_phase = torch.rand_like(S)
         angles = torch.polar(torch.ones_like(S), 2 * np.pi * rand_phase)
 
         # Initializing the rebuilt complex spectrogram
