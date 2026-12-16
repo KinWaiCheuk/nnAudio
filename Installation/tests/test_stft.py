@@ -38,6 +38,21 @@ def test_inverse2(n_fft, hop_length, window, device):
     assert np.allclose(x.cpu(), x_recon.cpu(), rtol=1e-5, atol=1e-3)
 
 
+@pytest.mark.parametrize(
+    "n_fft, win_length, hop_length", stft_with_win_parameters + [(511, 400, 128)]
+)
+@pytest.mark.parametrize("device", [*device_args])
+def test_inverse_winlength(n_fft, win_length, hop_length, device):
+    x = torch.randn(4, 16000, device=device)
+    options = dict(
+        n_fft=n_fft, win_length=win_length, hop_length=hop_length, verbose=False
+    )
+    X = STFT(**options).to(device)(x, output_format="Complex")
+    x_recon = iSTFT(**options).to(device)(X, onesided=True, length=x.shape[1])
+    assert x_recon.dtype == x.dtype
+    assert np.allclose(x.cpu(), x_recon.cpu(), rtol=1e-5, atol=1e-3)
+
+
 @pytest.mark.parametrize("n_fft, hop_length, window", stft_parameters)
 @pytest.mark.parametrize("device", [*device_args])
 def test_inverse(n_fft, hop_length, window, device):

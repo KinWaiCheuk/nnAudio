@@ -4,7 +4,6 @@ import torch
 import numpy as np
 from time import time
 from ..utils import *
-from scipy.signal import get_window
 
 
 class STFTBase(nn.Module):
@@ -255,6 +254,18 @@ class STFT(STFTBase):
         else:
             pass
 
+    def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
+        # Older odd-size checkpoints lack one row in each fixed inverse kernel.
+        # Keep the freshly built kernels only for that legacy shape.
+        if self.iSTFT and self.n_fft % 2:
+            for name in ("kernel_sin_inv", "kernel_cos_inv"):
+                key = prefix + name
+                kernel = getattr(self, name)
+                saved = state_dict.get(key)
+                if isinstance(saved, torch.Tensor) and saved.shape == kernel[:-1].shape:
+                    state_dict[key] = kernel
+        super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
+
     def forward(self, x, output_format=None):
         """
         Convert a batch of waveforms to spectrograms.
@@ -491,7 +502,6 @@ class iSTFT(STFTBase):
             sr=sr,
             verbose=False,
         )
-        window_mask = get_window(window, int(win_length), fftbins=True)
 
         # For inverse, the Fourier kernels do not need to be windowed
         window_mask = torch.tensor(window_mask).unsqueeze(0).unsqueeze(-1)
