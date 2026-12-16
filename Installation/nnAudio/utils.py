@@ -69,10 +69,13 @@ def uniform_distribution(r1, r2, *size, device):
     return (r1 - r2) * torch.rand(*size, device=device) + r2
 
 
-def extend_fbins(X):
-    """Extending the number of frequency bins from `n_fft//2+1` back to `n_fft` by
-    reversing all bins except DC and Nyquist and append it on top of existing spectrogram"""
-    X_upper = X[:, 1:-1].flip(1)
+def extend_fbins(X, n_fft=None):
+    """Mirror positive frequencies, excluding DC and the even-size Nyquist bin.
+
+    If n_fft is omitted, retain the original even-length convention.
+    """
+    stop = -1 if n_fft is None or n_fft % 2 == 0 else None
+    X_upper = X[:, 1:stop].flip(1)
     X_upper[:, :, :, 1] = -X_upper[
         :, :, :, 1
     ]  # For the imaganinry part, it is an odd function

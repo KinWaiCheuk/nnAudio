@@ -18,7 +18,7 @@ class STFTBase(nn.Module):
         # If the input spectrogram contains only half of the n_fft
         # Use extend_fbins function to get back another half
         if onesided:
-            X = extend_fbins(X)  # extend freq
+            X = extend_fbins(X, self.n_fft)
         X_real, X_imag = X[:, :, :, 0], X[:, :, :, 1]
 
         # broadcast dimensions to support 2D convolution
@@ -215,8 +215,10 @@ class STFT(STFTBase):
         kernel_cos = torch.tensor(kernel_cos, dtype=torch.float)
 
         # In this way, the inverse kernel and the forward kernel do not share the same memory...
-        kernel_sin_inv = torch.cat((kernel_sin, -kernel_sin[1:-1].flip(0)), 0)
-        kernel_cos_inv = torch.cat((kernel_cos, kernel_cos[1:-1].flip(0)), 0)
+        # The last positive bin has a distinct negative partner for odd n_fft.
+        stop = -1 if n_fft % 2 == 0 else None
+        kernel_sin_inv = torch.cat((kernel_sin, -kernel_sin[1:stop].flip(0)), 0)
+        kernel_cos_inv = torch.cat((kernel_cos, kernel_cos[1:stop].flip(0)), 0)
 
         if iSTFT:
             self.register_buffer("kernel_sin_inv", kernel_sin_inv.unsqueeze(-1))
