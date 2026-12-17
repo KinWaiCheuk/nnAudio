@@ -9,11 +9,12 @@ import torch
 
 sys.path.insert(0, "./")
 from nnAudio.features import STFT, iSTFT
+from nnAudio.utils import _TORCH_GTE_1_7
 
 
 @pytest.fixture(params=["cpu", "cuda:0"] if torch.cuda.is_available() else ["cpu"])
 def device(request, monkeypatch):
-    if request.param.startswith("cuda"):
+    if request.param.startswith("cuda") and hasattr(torch.backends.cudnn, "allow_tf32"):
         monkeypatch.setattr(torch.backends.cudnn, "allow_tf32", False)
     return request.param
 
@@ -88,7 +89,7 @@ def test_short_window_checkpoint_and_training(n_fft, trainable, device):
     assert inverse.window_mask.shape == (1, 20, 1)
     actual = inverse(spectrum, onesided=True, length=46)
     expected = torch.istft(
-        torch.view_as_complex(spectrum),
+        torch.view_as_complex(spectrum) if _TORCH_GTE_1_7 else spectrum,
         window=inverse.window_mask.detach().flatten(),
         length=46,
         **options,

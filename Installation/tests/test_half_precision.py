@@ -7,6 +7,7 @@ import sys
 
 sys.path.insert(0, "./")
 from nnAudio.features import MFCC, CFP, Combined_Frequency_Periodicity
+from nnAudio.utils import rfft_fn
 import warnings
 
 gpu_idx = 0  # Choose which GPU to use
@@ -25,6 +26,22 @@ x = torch.tensor(chirp(t, f0=110, f1=4000, t1=1, method="logarithmic"), dtype=to
 
 def relative_error(out, ref):
     return ((out.float() - ref).abs().max() / ref.abs().max()).item()
+
+
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
+@pytest.mark.parametrize("device", [*device_args])
+def test_rfft_half(device, dtype):
+    # An odd length also exercises CUDA builds with restricted half FFT sizes.
+    signal = torch.linspace(-1, 1, 62, device=device).view(2, 31).to(dtype)
+    signal.requires_grad_()
+    out = rfft_fn(signal)
+    ref = rfft_fn(signal.detach().float(), 1, onesided=False).to(dtype)
+    assert out.shape == (2, 31, 2)
+    assert out.device == signal.device and out.dtype == dtype
+    assert torch.equal(out.float(), ref.float())
+    out.float().square().mean().backward()
+    assert torch.isfinite(signal.grad.float()).all()
+    assert signal.grad.float().abs().max() > 0
 
 
 @pytest.fixture
@@ -46,7 +63,7 @@ def test_mfcc_half(device, dtype, amplitude, tolerance):
     ref = MFCC(sr=sr).to(device)(signal)
     out = MFCC(sr=sr).to(device).to(dtype)(signal.to(dtype))
     assert out.dtype == dtype and out.shape == ref.shape
-    assert torch.isfinite(out).all()
+    assert torch.isfinite(out.float()).all()
     assert relative_error(out, ref) < tolerance
 
 
@@ -67,7 +84,7 @@ def half_and_reference(cls, device, dtype):
 def test_cfp_half(device, dtype, blackmanharris):
     out, ref = half_and_reference(CFP, device, dtype)
     assert out.dtype == dtype and out.shape == ref.shape
-    assert torch.isfinite(out).all()
+    assert torch.isfinite(out.float()).all()
     assert relative_error(out, ref) < cfp_tolerance[dtype]
 
 
@@ -78,5 +95,5 @@ def test_combined_frequency_periodicity_half(device, dtype, blackmanharris):
     assert len(outs) == len(refs) == 4
     for out, ref in zip(outs, refs):
         assert out.dtype == dtype and out.shape == ref.shape
-        assert torch.isfinite(out).all()
+        assert torch.isfinite(out.float()).all()
         assert relative_error(out, ref) < cfp_tolerance[dtype]
