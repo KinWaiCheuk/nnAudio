@@ -108,3 +108,26 @@ if torch.cuda.is_available():
             NumPerOct=48,
         ).to(device)
         X = cfp_layer(x.to(device))
+
+
+# Other layers accept (len), (batch, len) and (batch, 1, len); CFP should too
+@pytest.mark.parametrize("layer_class", [Combined_Frequency_Periodicity, CFP])
+@pytest.mark.parametrize("device", [*device_args])
+def test_cfp_input_shapes(layer_class, device):
+    x = torch.tensor(example_y[: 2 * example_sr], device=device)
+    layer = layer_class(fs=example_sr).to(device)
+
+    expected = layer(x.unsqueeze(0))
+    if isinstance(expected, torch.Tensor):
+        expected = (expected,)
+
+    for inp in (x, x.unsqueeze(0).unsqueeze(0)):
+        out = layer(inp)
+        if isinstance(out, torch.Tensor):
+            out = (out,)
+        for o, e in zip(out, expected):
+            assert o.shape == e.shape
+            assert torch.equal(o, e)
+
+    with pytest.raises(ValueError):
+        layer(x.reshape(1, 2, -1))
