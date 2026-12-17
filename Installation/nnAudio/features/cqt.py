@@ -746,8 +746,8 @@ class CQT1992v2(nn.Module):
             x = padding(x)
 
         # CQT
-        CQT_real = conv1d(x, self.cqt_kernels_real, stride=self.hop_length)
-        CQT_imag = -conv1d(x, self.cqt_kernels_imag, stride=self.hop_length)
+        CQT_real = conv1d(x, self.cqt_kernels_real.to(x.dtype), stride=self.hop_length)
+        CQT_imag = -conv1d(x, self.cqt_kernels_imag.to(x.dtype), stride=self.hop_length)
 
         if normalization_type == "librosa":
             CQT_real *= torch.sqrt(self.lenghts.view(-1, 1))
@@ -1085,7 +1085,8 @@ class CQT2010v2(nn.Module):
             phase_length = max(1, length // 2)
             right_pad = half_filter + max(0, 2 - length)
             filtered = conv1d(
-                nn.functional.pad(x, (half_filter - 1, right_pad)), self.lowpass_filter
+                nn.functional.pad(x, (half_filter - 1, right_pad)),
+                self.lowpass_filter.to(x.dtype),
             )
             # For parent phase p, even samples have phase p and odd samples
             # have phase p + phases on the next octave's grid.
@@ -1103,8 +1104,8 @@ class CQT2010v2(nn.Module):
             phase = (centers % phases).unsqueeze(1)
             samples = (centers // phases).unsqueeze(1) + taps
             windows = padded.reshape(batch, phases, -1)[:, phase, samples]
-            real = nn.functional.linear(windows, self.cqt_kernels_real[:, 0])
-            imag = nn.functional.linear(windows, -self.cqt_kernels_imag[:, 0])
+            real = nn.functional.linear(windows, self.cqt_kernels_real[:, 0].to(x.dtype))
+            imag = nn.functional.linear(windows, -self.cqt_kernels_imag[:, 0].to(x.dtype))
             yield torch.stack((real, imag), -1).transpose(1, 2)
 
     def forward(self, x, output_format=None, normalization_type="librosa"):
