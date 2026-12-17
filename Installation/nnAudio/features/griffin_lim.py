@@ -31,10 +31,10 @@ class Griffin_Lim(nn.Module):
         Please make sure the value is the same as the forward STFT.
 
     center : bool
-        Putting the iSTFT keneral at the center of the time-step or not. If ``False``, the time
-        index is the beginning of the iSTFT kernel, if ``True``, the time index is the center of
-        the iSTFT kernel. Default value if ``True``.
-        Please make sure the value is the same as the forward STFT.
+        Match the centering used for the forward STFT. By default, each frame is
+        centered on its time step. With ``center=False``, each frame starts at its
+        time step. Use a full-length window with nonzero endpoints, such as
+        ``"hamming"``, to cover the unpadded edges.
 
     momentum : float
         The momentum for the update rule. The default value is ``0.99``.
@@ -99,6 +99,12 @@ class Griffin_Lim(nn.Module):
 
         window = self.w.to(S.device)
 
+        # PyTorch 1.11 and 1.12 trim the last sample of an uncentered inverse
+        # unless given the full length. The next STFT then loses a frame.
+        length = None
+        if not self.center:
+            length = self.n_fft + (S.size(-1) - 1) * self.hop_length
+
         # Initializing Random Phase
         rand_phase = torch.rand_like(S)
         angles = torch.polar(torch.ones_like(S), 2 * np.pi * rand_phase)
@@ -117,6 +123,7 @@ class Griffin_Lim(nn.Module):
                 win_length=self.win_length,
                 window=window,
                 center=self.center,
+                length=length,
             )
             # wav2spec conversion
             rebuilt = torch.stft(
@@ -144,6 +151,7 @@ class Griffin_Lim(nn.Module):
             win_length=self.win_length,
             window=window,
             center=self.center,
+            length=length,
         )
         return inverse
 
