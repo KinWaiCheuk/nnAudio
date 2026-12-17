@@ -93,6 +93,10 @@ class Griffin_Lim(nn.Module):
             S.dim() == 3
         ), "Please make sure your input is in the shape of (batch, freq_bins, timesteps)"
 
+        # torch.polar has no bfloat16 kernel, nor float16 on CPU: compute half input in float32
+        if S.dtype in (torch.float16, torch.bfloat16):
+            return self.forward(S.float()).to(S.dtype)
+
         window = self.w.to(S.device)
 
         # Initializing Random Phase

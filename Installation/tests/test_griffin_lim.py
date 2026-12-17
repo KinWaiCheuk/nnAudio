@@ -20,8 +20,8 @@ def spectral_convergence(y, S):
     return np.linalg.norm(S[:, :frames] - S_hat[:, :frames]) / np.linalg.norm(S)
 
 
-# STFT keeps the waveform's dtype, so Griffin_Lim must handle float64 as well as float32
-@pytest.mark.parametrize("dtype", [torch.float32, torch.float64], ids=str)
+# STFT keeps the waveform's dtype, so Griffin_Lim must handle half precision and float64 as well as float32
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64, torch.float16, torch.bfloat16], ids=str)
 @pytest.mark.parametrize("batch", [1, 3])
 def test_griffin_lim_reconstruction(batch, dtype):
     torch.manual_seed(0)
@@ -33,12 +33,13 @@ def test_griffin_lim_reconstruction(batch, dtype):
     assert y.dtype == dtype
     assert torch.isfinite(y).all()
 
-    S_np = S[0].numpy()
+    np_dtype = torch.promote_types(dtype, torch.float32)  # numpy has no bfloat16
+    S_np = S[0].to(np_dtype).numpy()
     # Reference: librosa's fast Griffin-Lim with the same settings.
     y_ref = librosa.griffinlim(S_np, n_iter=32, hop_length=hop_length, n_fft=n_fft, random_state=0)
     sc_ref = spectral_convergence(y_ref, S_np)
     for b in range(batch):
-        sc = spectral_convergence(y[b].numpy(), S_np)
+        sc = spectral_convergence(y[b].to(np_dtype).numpy(), S_np)
         # Random phase alone gives roughly 1.0; 32 fast-GL iterations land far below.
         assert sc < 0.3
         assert sc < 1.5 * sc_ref
