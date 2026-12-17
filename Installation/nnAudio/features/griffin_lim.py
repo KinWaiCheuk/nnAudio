@@ -3,6 +3,7 @@ import torch
 import numpy as np
 from time import time
 from ..utils import *
+from ..utils import _TORCH_GTE_1_7
 
 
 class Griffin_Lim(nn.Module):
@@ -97,17 +98,24 @@ class Griffin_Lim(nn.Module):
         if S.dtype in (torch.float16, torch.bfloat16):
             return self.forward(S.float()).to(S.dtype)
 
-        window = self.w.to(S.device)
-
         # PyTorch 1.11 and 1.12 trim the last sample of an uncentered inverse
         # unless given the full length. The next STFT then loses a frame.
         length = None
         if not self.center:
             length = self.n_fft + (S.size(-1) - 1) * self.hop_length
 
-        # Initializing Random Phase
-        rand_phase = torch.rand_like(S)
-        angles = torch.polar(torch.ones_like(S), 2 * np.pi * rand_phase)
+        phase = 2 * np.pi * torch.rand_like(S)
+        if _TORCH_GTE_1_7:
+            window = self.w.to(S.device)
+            stft_options = {"return_complex": True}
+            angles = torch.polar(torch.ones_like(S), phase)
+        else:
+            # PyTorch 1.6 uses real/imaginary pairs and requires a matching
+            # window dtype for istft. Its stft has no return_complex argument.
+            window = self.w.to(S)
+            stft_options = {}
+            angles = torch.stack((phase.cos(), phase.sin()), dim=-1)
+            S = S.unsqueeze(-1)
 
         # Initializing the rebuilt complex spectrogram
         rebuilt = torch.zeros_like(angles)
@@ -134,14 +142,15 @@ class Griffin_Lim(nn.Module):
                 window=window,
                 center=self.center,
                 pad_mode=self.pad_mode,
-                return_complex=True,
+                **stft_options,
             )
 
             # Phase update rule
             angles = rebuilt - (self.momentum / (1 + self.momentum)) * tprev
 
             # Phase normalization
-            angles = angles / (angles.abs() + 1e-16)
+            magnitude = angles.abs() if _TORCH_GTE_1_7 else angles.norm(dim=-1, keepdim=True)
+            angles = angles / (magnitude + 1e-16)
 
         # Using the final phase to reconstruct the waveforms
         inverse = torch.istft(

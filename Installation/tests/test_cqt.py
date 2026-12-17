@@ -281,8 +281,9 @@ def test_cqt_2010_v2_octave_hop_alignment(hop):
     shift = -center % 256
     shifted = torch.nn.functional.pad(x, (shift, 0))
     reference = CQT2010v2(hop_length=256, **options)(shifted)
-    torch.testing.assert_close(actual[:, :, frame], reference[:, :, (center + shift) // 256],
-                               rtol=1e-4, atol=1e-5)
+    expected = reference[:, :, (center + shift) // 256]
+    assert actual[:, :, frame].shape == expected.shape
+    assert torch.allclose(actual[:, :, frame], expected, rtol=1e-4, atol=1e-5)
 
 
 if torch.cuda.is_available():

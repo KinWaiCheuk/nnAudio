@@ -33,7 +33,9 @@ def spectral_convergence(y, S):
 @pytest.mark.parametrize("batch", [1, 3])
 def test_griffin_lim_reconstruction(batch, dtype, example_y, device):
     cuda_bfloat16 = device.type == "cuda" and dtype == torch.bfloat16
-    if cuda_bfloat16 and not torch.cuda.is_bf16_supported():
+    if cuda_bfloat16 and not (
+        hasattr(torch.cuda, "is_bf16_supported") and torch.cuda.is_bf16_supported()
+    ):
         pytest.skip("CUDA bfloat16 support is required for the forward STFT")
 
     # PyTorch 1.11 and 1.12 lack CUDA bfloat16 reflection padding in STFT.
@@ -51,9 +53,9 @@ def test_griffin_lim_reconstruction(batch, dtype, example_y, device):
     assert y.shape == (batch, (S.size(-1) - 1) * hop_length)
     assert y.device == S.device == device
     assert y.dtype == S.dtype == dtype
-    assert torch.isfinite(y).all()
-
-    np_dtype = torch.promote_types(dtype, torch.float32)  # numpy has no bfloat16
+    # Older PyTorch lacks bfloat16 promotion and isfinite. NumPy also needs a cast.
+    np_dtype = torch.float64 if dtype == torch.float64 else torch.float32
+    assert torch.isfinite(y.to(np_dtype)).all()
     S_np = S[0].to(device="cpu", dtype=np_dtype).numpy()
     # Reference: librosa's fast Griffin-Lim with the same settings.
     y_ref = librosa.griffinlim(S_np, n_iter=32, hop_length=hop_length, n_fft=n_fft, random_state=0)
@@ -85,11 +87,14 @@ def test_griffin_lim_uncentered(fft_size, n_iter, dtype, device):
     assert y.shape == (2, fft_size + (frames - 1) * hop)
     assert y.device == device
     assert y.dtype == dtype
+    check_dtype = torch.float64 if dtype == torch.float64 else torch.float32
+    y = y.to(check_dtype)
     assert torch.isfinite(y).all()
     assert y[0].abs().max() > 0
     assert y[1].abs().max() == 0
-    y.to(torch.promote_types(dtype, torch.float32)).square().mean().backward()
+    y.square().mean().backward()
     assert S.grad is not None
     assert S.grad.device == device
-    assert torch.isfinite(S.grad).all()
-    assert S.grad[0].abs().max() > 0
+    grad = S.grad.to(check_dtype)
+    assert torch.isfinite(grad).all()
+    assert grad[0].abs().max() > 0

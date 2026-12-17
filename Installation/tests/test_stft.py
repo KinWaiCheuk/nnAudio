@@ -44,7 +44,7 @@ def test_inverse2(n_fft, hop_length, window, device):
 @pytest.mark.parametrize("device", [*device_args])
 def test_inverse_winlength(n_fft, win_length, hop_length, device, monkeypatch):
     # Check FP32 reconstruction without changing the runtime precision policy.
-    if device.startswith("cuda"):
+    if device.startswith("cuda") and hasattr(torch.backends.cudnn, "allow_tf32"):
         monkeypatch.setattr(torch.backends.cudnn, "allow_tf32", False)
 
     x = torch.randn(4, 16000, device=device)
