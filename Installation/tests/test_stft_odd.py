@@ -94,3 +94,40 @@ def test_short_window_checkpoint_and_training(n_fft, trainable, device):
         **options,
     )
     assert torch.allclose(actual, expected, atol=1e-5)
+
+
+@pytest.mark.parametrize("n_fft, win_length", [(31, 20), (32, 32)])
+def test_trainable_window_recomputes_normalization(n_fft, win_length, device):
+    options = dict(
+        n_fft=n_fft,
+        win_length=win_length,
+        hop_length=5,
+        trainable_window=True,
+        verbose=False,
+    )
+    inverse = iSTFT(**options, refresh_win=False).to(device)
+    reference = iSTFT(**options, refresh_win=True).to(device)
+    optimizer = torch.optim.SGD(inverse.parameters(), lr=0.1)
+    spectrum = torch.randn(1, n_fft // 2 + 1, 10, 2, device=device)
+
+    for _ in range(2):
+        reference.load_state_dict(inverse.state_dict())
+        optimizer.zero_grad()
+        actual = inverse(spectrum, onesided=True)
+        actual.square().sum().backward()
+
+        expected = reference(spectrum, onesided=True)
+        grad = torch.autograd.grad(expected.square().sum(), reference.window_mask)[0]
+        assert torch.allclose(actual, expected)
+        assert torch.allclose(inverse.window_mask.grad, grad)
+        optimizer.step()
+
+
+def test_fixed_window_reuses_normalization(device):
+    inverse = iSTFT(n_fft=31, win_length=20, refresh_win=False, verbose=False).to(device)
+    spectrum = torch.randn(1, 16, 10, 2, device=device)
+    inverse(spectrum, onesided=True)
+    cached = inverse.w_sum
+    assert cached is not None
+    inverse(spectrum, onesided=True)
+    assert inverse.w_sum is cached
