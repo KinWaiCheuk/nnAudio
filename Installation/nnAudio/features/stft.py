@@ -27,7 +27,13 @@ class STFTBase(nn.Module):
         b2 = conv2d(X_imag_bc, kernel_sin, stride=(1, 1))
         # compute real and imag part. signal lies in the real part
         real = a1 - b2
-        real = real.squeeze(-2) * self.window_mask
+        # Only the original window taps should participate in training.
+        window_mask = self.window_mask
+        padding = self.n_fft - window_mask.shape[1]
+        if padding:
+            left = padding // 2
+            window_mask = nn.functional.pad(window_mask, (0, 0, left, padding - left))
+        real = real.squeeze(-2) * window_mask
 
         # Normalize the amplitude with n_fft
         real /= self.n_fft
@@ -40,7 +46,7 @@ class STFTBase(nn.Module):
         # Unless the input spectrograms have different time steps
         if hasattr(self, "w_sum") == False or refresh_win == True:
             self.w_sum = torch_window_sumsquare(
-                self.window_mask.flatten(), X.shape[2], self.stride, self.n_fft
+                window_mask.flatten(), X.shape[2], self.stride, self.n_fft
             ).flatten()
             self.nonzero_indices = self.w_sum > 1e-10
         else:
@@ -256,14 +262,19 @@ class STFT(STFTBase):
 
     def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
         # Older odd-size checkpoints lack one row in each fixed inverse kernel.
-        # Keep the freshly built kernels only for that legacy shape.
+        # Mirror the saved row so assign=True keeps its dtype and device,
+        # even when the destination module was initialized on meta.
         if self.iSTFT and self.n_fft % 2:
+            split = self.wsin.shape[0]
             for name in ("kernel_sin_inv", "kernel_cos_inv"):
                 key = prefix + name
                 kernel = getattr(self, name)
                 saved = state_dict.get(key)
                 if isinstance(saved, torch.Tensor) and saved.shape == kernel[:-1].shape:
-                    state_dict[key] = kernel
+                    mirror = saved[split - 1 : split]
+                    if name == "kernel_sin_inv":
+                        mirror = -mirror
+                    state_dict[key] = torch.cat((saved[:split], mirror, saved[split:]))
         super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
 
     def forward(self, x, output_format=None):
@@ -503,8 +514,9 @@ class iSTFT(STFTBase):
             verbose=False,
         )
 
-        # For inverse, the Fourier kernels do not need to be windowed
-        window_mask = torch.tensor(window_mask).unsqueeze(0).unsqueeze(-1)
+        # Preserve the unpadded shape used in standalone iSTFT checkpoints.
+        left = (n_fft - win_length) // 2
+        window_mask = torch.tensor(window_mask[left : left + win_length]).view(1, -1, 1)
 
         # kernel_sin and kernel_cos have the shape (freq_bins, 1, n_fft, 1) to support 2D Conv
         kernel_sin = torch.tensor(kernel_sin, dtype=torch.float).unsqueeze(-1)
