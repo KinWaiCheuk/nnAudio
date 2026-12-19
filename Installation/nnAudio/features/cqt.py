@@ -617,9 +617,9 @@ class CQT1992v2(nn.Module):
         Please refer to scipy documentation for possible windowing functions. The default value is 'hann'.
 
     center : bool
-        Putting the CQT keneral at the center of the time-step or not. If ``False``, the time index is
-        the beginning of the CQT kernel, if ``True``, the time index is the center of the CQT kernel.
-        Default value if ``True``.
+        With ``True`` (default), frame ``i`` is centered at sample ``i * hop_length``.
+        With ``False``, the unpadded window starts there and its center is at
+        ``i * hop_length + kernel_width // 2``. Divide by ``sr`` for seconds.
 
     pad_mode : str
         The padding method. Default value is 'reflect'.
@@ -802,6 +802,58 @@ class CQT1992v2(nn.Module):
         return CQT * torch.sqrt(self.lenghts.view(-1, 1))
 
 
+def _cqt_octaves(x, hop, lowpass_filter, kernels):
+    """Apply (real, imag, padding) tuples from the highest octave down."""
+    octaves = []
+    for i, (real, imag, padding) in enumerate(kernels):
+        if i:
+            if hop % 2:
+                octaves.extend(_odd_hop_octaves(x, hop, lowpass_filter, kernels[i:]))
+                break
+            x = downsampling_by_2(x, lowpass_filter)
+            hop //= 2
+        octaves.append(get_cqt_complex(x, real, imag, hop, padding))
+    return torch.cat(octaves[::-1], dim=1)
+
+
+def _odd_hop_octaves(x, hop, lowpass_filter, kernels):
+    # Each frame needs a particular decimation phase. Keep both phases of
+    # each filter stage once the hop can no longer be divided by two.
+    batch = x.shape[0]
+    centers = torch.arange(x.shape[-1] // hop + 1, device=x.device) * hop
+    half_filter = lowpass_filter.shape[-1] // 2
+    phases = 1
+
+    for kernel_real, kernel_imag, padding in kernels:
+        length = x.shape[-1]
+        phase_length = max(1, length // 2)
+        right_pad = half_filter + max(0, 2 - length)
+        filtered = conv1d(
+            nn.functional.pad(x, (half_filter - 1, right_pad)), lowpass_filter
+        )
+        # For parent phase p, even samples have phase p and odd samples
+        # have phase p + phases on the next octave's grid.
+        filtered = filtered[..., : 2 * phase_length]
+        x = filtered.reshape(batch, phases, phase_length, 2).permute(0, 3, 1, 2)
+        phases *= 2
+        x = x.reshape(batch * phases, 1, phase_length)
+
+        half_kernel = kernel_real.shape[-1] // 2
+        if isinstance(padding, nn.ReflectionPad1d) and phase_length <= half_kernel:
+            warnings.warn("Input is too short for reflection padding. Using zeros.")
+            padded = nn.functional.pad(x, (half_kernel, half_kernel))
+        else:
+            padded = padding(x)
+        # Gather only the windows needed on the requested frame grid.
+        taps = torch.arange(kernel_real.shape[-1], device=x.device)
+        phase = (centers % phases).unsqueeze(1)
+        samples = (centers // phases).unsqueeze(1) + taps
+        windows = padded.reshape(batch, phases, -1)[:, phase, samples]
+        real = nn.functional.linear(windows, kernel_real[:, 0])
+        imag = nn.functional.linear(windows, -kernel_imag[:, 0])
+        yield torch.stack((real, imag), -1).transpose(1, 2)
+
+
 class CQT2010v2(nn.Module):
     """This function is to calculate the CQT of the input signal.
     Input signal should be in either of the following shapes.\n
@@ -836,7 +888,9 @@ class CQT2010v2(nn.Module):
         Setting the correct sampling rate is very important for calculating the correct frequency.
 
     hop_length : int
-        The hop (or stride) size. Default value is 512.
+        The hop in input samples (default 512). Each octave is padded by half
+        its kernel width, so frame ``i`` has nominal center time
+        ``i * hop_length / sr`` seconds, using the original input parameters.
 
     fmin : float
         The frequency for the lowest CQT bin. Default is 32.70Hz, which coresponds to the note C0.
@@ -1070,43 +1124,6 @@ class CQT2010v2(nn.Module):
         elif self.pad_mode == "reflect":
             self.padding = nn.ReflectionPad1d(self.n_fft // 2)
 
-    def _odd_hop_octaves(self, x, hop, octaves):
-        # Each frame needs a particular decimation phase. Keep both phases of
-        # each filter stage once the hop can no longer be divided by two.
-        batch = x.shape[0]
-        centers = torch.arange(x.shape[-1] // hop + 1, device=x.device) * hop
-        taps = torch.arange(self.n_fft, device=x.device)
-        half_filter = self.lowpass_filter.shape[-1] // 2
-        half_kernel = self.n_fft // 2
-        phases = 1
-
-        for _ in range(octaves):
-            length = x.shape[-1]
-            phase_length = max(1, length // 2)
-            right_pad = half_filter + max(0, 2 - length)
-            filtered = conv1d(
-                nn.functional.pad(x, (half_filter - 1, right_pad)), self.lowpass_filter
-            )
-            # For parent phase p, even samples have phase p and odd samples
-            # have phase p + phases on the next octave's grid.
-            filtered = filtered[..., : 2 * phase_length]
-            x = filtered.reshape(batch, phases, phase_length, 2).permute(0, 3, 1, 2)
-            phases *= 2
-            x = x.reshape(batch * phases, 1, phase_length)
-
-            if self.pad_mode == "reflect" and phase_length <= half_kernel:
-                warnings.warn("Input is too short for reflection padding. Using zeros.")
-                padded = nn.functional.pad(x, (half_kernel, half_kernel))
-            else:
-                padded = self.padding(x)
-            # Gather only the windows needed on the requested frame grid.
-            phase = (centers % phases).unsqueeze(1)
-            samples = (centers // phases).unsqueeze(1) + taps
-            windows = padded.reshape(batch, phases, -1)[:, phase, samples]
-            real = nn.functional.linear(windows, self.cqt_kernels_real[:, 0])
-            imag = nn.functional.linear(windows, -self.cqt_kernels_imag[:, 0])
-            yield torch.stack((real, imag), -1).transpose(1, 2)
-
     def forward(self, x, output_format=None, normalization_type="librosa"):
         """
         Convert a batch of waveforms to CQT spectrograms.
@@ -1127,24 +1144,8 @@ class CQT2010v2(nn.Module):
             x = downsampling_by_n(
                 x, self.early_downsample_filter, self.downsample_factor
             )
-        hop = self.hop_length
-        CQT = get_cqt_complex(
-            x, self.cqt_kernels_real, self.cqt_kernels_imag, hop, self.padding
-        )  # Getting the top octave CQT
-
-        x_down = x  # Preparing a new variable for downsampling
-
-        for i in range(self.n_octaves - 1):
-            if hop % 2:
-                for octave in self._odd_hop_octaves(x_down, hop, self.n_octaves - 1 - i):
-                    CQT = torch.cat((octave, CQT), 1)
-                break
-            hop = hop // 2
-            x_down = downsampling_by_2(x_down, self.lowpass_filter)
-            CQT1 = get_cqt_complex(
-                x_down, self.cqt_kernels_real, self.cqt_kernels_imag, hop, self.padding
-            )
-            CQT = torch.cat((CQT1, CQT), 1)
+        kernels = [(self.cqt_kernels_real, self.cqt_kernels_imag, self.padding)] * self.n_octaves
+        CQT = _cqt_octaves(x, self.hop_length, self.lowpass_filter, kernels)
 
         CQT = CQT[:, -self.n_bins :, :]  # Removing unwanted bottom bins
         # print("downsample_factor = ",self.downsample_factor)
