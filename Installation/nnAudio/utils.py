@@ -608,13 +608,16 @@ def create_lowpass_filter(band_center=0.5, kernelLength=256, transitionBandwidth
     return filterKernel.astype(np.float32)
 
 
-def get_early_downsample_params(sr, hop_length, fmax_t, Q, n_octaves, verbose):
-    """Used in CQT2010 and CQT2010v2"""
-
+def _early_downsample_rate(sr, hop_length, fmax_t, Q, n_octaves):
     window_bandwidth = 1.5  # for hann window
     filter_cutoff = fmax_t * (1 + 0.5 * window_bandwidth / Q)
-    sr, hop_length, downsample_factor = early_downsample(
-        sr, hop_length, n_octaves, sr // 2, filter_cutoff
+    return early_downsample(sr, hop_length, n_octaves, sr // 2, filter_cutoff)
+
+
+def get_early_downsample_params(sr, hop_length, fmax_t, Q, n_octaves, verbose):
+    """Used in CQT2010, CQT2010v2 and VQT"""
+    sr, hop_length, downsample_factor = _early_downsample_rate(
+        sr, hop_length, fmax_t, Q, n_octaves
     )
     if downsample_factor != 1:
         if verbose == True:
