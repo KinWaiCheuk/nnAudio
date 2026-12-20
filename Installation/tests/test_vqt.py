@@ -77,6 +77,43 @@ def test_vqt_gamma_zero(device):
     assert (C2 == V2).all() == True
 
 
+@pytest.mark.parametrize("hop, pad_mode", [(65, "constant"), (66, "reflect")])
+def test_vqt_octave_hop_alignment(hop, pad_mode):
+    # Compare the same impulse relative to an interior frame. Hop 64 divides
+    # evenly at all four octaves, whose kernel widths vary with gamma.
+    def impulse_frame(stride):
+        x = torch.zeros(8193)
+        x[63 * stride] = 1
+        layer = VQT(sr=8000, fmin=125, n_bins=48, hop_length=stride, gamma=24,
+                    pad_mode=pad_mode, output_format="Complex", verbose=False)
+        return layer(x)[:, :, 63]
+
+    assert torch.allclose(impulse_frame(hop), impulse_frame(64), rtol=1e-4, atol=1e-5)
+
+
+@pytest.mark.parametrize("hop, length", [(3, 128), (441, 22050)])
+def test_vqt_gamma_zero_uneven_hop(hop, length):
+    options = dict(hop_length=hop, n_bins=36, pad_mode="constant",
+                   output_format="Complex", verbose=False)
+    x = torch.randn(length, generator=torch.Generator().manual_seed(141))
+    actual = VQT(gamma=0, **options)(x)
+    assert actual.shape == (1, 36, 1 + length // hop, 2)
+    assert torch.allclose(actual, CQT2010v2(**options)(x))
+
+
+@pytest.mark.parametrize("hop", [96, 441])
+def test_vqt_legacy_early_downsampling(hop):
+    # Both hops used to select the same factor (16) and buffers as hop 512.
+    options = dict(n_bins=36, pad_mode="constant", verbose=False)
+    legacy = VQT(hop_length=512, **options).state_dict()
+    legacy._metadata[""]["version"] = 1
+    layer = VQT(hop_length=hop, **options)
+    x = torch.randn(4096, generator=torch.Generator().manual_seed(141))
+    expected = layer(x)
+    layer.load_state_dict(legacy)
+    assert torch.allclose(layer(x), expected)
+
+
 @pytest.mark.parametrize("device", [*device_args])
 def test_vqt(device):
     # print('second test')

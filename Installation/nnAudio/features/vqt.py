@@ -4,9 +4,19 @@ import numpy as np
 from time import time
 from ..librosa_functions import * 
 from ..utils import * 
+from ..utils import _early_downsample_rate
+from .cqt import _cqt_octaves
 
 
 class VQT(torch.nn.Module):
+    """Variable-Q transform with half-kernel padding at each octave.
+
+    Frame ``i`` has nominal center time ``i * hop_length / sr`` seconds,
+    using the original input parameters, even with early downsampling.
+    """
+
+    _version = 2
+
     def __init__(
         self, 
         sr=22050, 
@@ -81,17 +91,19 @@ class VQT(torch.nn.Module):
             raise ValueError('The top bin {}Hz has exceeded the Nyquist frequency, \
                             please reduce the n_bins'.format(fmax_t))
 
+        self._legacy_downsampling = False
         if self.earlydownsample == True: # Do early downsampling if this argument is True
             if verbose == True:
                 print("Creating early downsampling filter ...", end='\r')
             start = time()
-            sr, self.hop_length, self.downsample_factor, early_downsample_filter, \
-                self.earlydownsample = get_early_downsample_params(sr,
-                                                                   hop_length,
-                                                                   fmax_t,
-                                                                   Q,
-                                                                   self.n_octaves,
-                                                                   verbose)
+            # As in CQT2010v2, only decimate by factors that divide the hop.
+            hop_divisor = int(hop_length) & -int(hop_length)
+            _, _, legacy_factor = _early_downsample_rate(sr, hop_length, fmax_t, Q, self.n_octaves)
+            sr, _, self.downsample_factor, early_downsample_filter, self.earlydownsample = (
+                get_early_downsample_params(sr, hop_divisor, fmax_t, Q, self.n_octaves, verbose)
+            )
+            self._legacy_downsampling = legacy_factor != self.downsample_factor
+            self.hop_length = hop_length // self.downsample_factor
             self.register_buffer('early_downsample_filter', early_downsample_filter)
             
             if verbose==True:
@@ -140,6 +152,20 @@ class VQT(torch.nn.Module):
             self.register_buffer("cqt_kernels_imag_{}".format(i), cqt_kernels_imag)            
             
 
+    def _load_from_state_dict(self, state_dict, prefix, local_metadata, *args, **kwargs):
+        # Older checkpoints can contain a filter and normalization lengths
+        # computed at the wrong sampling rate. Keep the newly derived buffers.
+        if self._legacy_downsampling and local_metadata.get("version", 1) < 2:
+            for name in ("early_downsample_filter", "lenghts"):
+                key = prefix + name
+                if key in state_dict:
+                    buffer = getattr(self, name)
+                    if buffer is None:
+                        del state_dict[key]
+                    else:
+                        state_dict[key] = buffer
+        super()._load_from_state_dict(state_dict, prefix, local_metadata, *args, **kwargs)
+
     def forward(self, x, output_format=None, normalization_type='librosa'):
         """
         Convert a batch of waveforms to VQT spectrograms.
@@ -158,49 +184,18 @@ class VQT(torch.nn.Module):
         x = broadcast_dim(x)
         if self.earlydownsample==True:
             x = downsampling_by_n(x, self.early_downsample_filter, self.downsample_factor)
-        hop = self.hop_length
-        vqt = []
-
-        x_down = x  # Preparing a new variable for downsampling
-        my_sr = self.sr
-
+        kernels = []
         for i in range(self.n_octaves):
-            if i > 0:
-                x_down = downsampling_by_2(x_down, self.lowpass_filter)
-                hop //= 2
+            real = getattr(self, "cqt_kernels_real_{}".format(i))
+            imag = getattr(self, "cqt_kernels_imag_{}".format(i))
+            half = real.shape[-1] // 2
+            if self.pad_mode == "constant":
+                padding = nn.ConstantPad1d(half, 0)
+            elif self.pad_mode == "reflect":
+                padding = nn.ReflectionPad1d(half)
+            kernels.append((real, imag, padding))
 
-            else:
-                x_down = x
-
-            pad_length = int(getattr(self, 'cqt_kernels_real_{}'.format(i)).shape[-1] // 2)
-            if self.pad_mode == 'constant':
-                my_padding = nn.ConstantPad1d((pad_length, pad_length), 0)
-            elif self.pad_mode == 'reflect':
-                my_padding = nn.ReflectionPad1d((pad_length, pad_length))
-
-            cur_vqt = get_cqt_complex(x_down,
-                                      getattr(self, 'cqt_kernels_real_{}'.format(i)),
-                                      getattr(self, 'cqt_kernels_imag_{}'.format(i)),
-                                      hop,
-                                      my_padding)
-
-            vqt.insert(0, cur_vqt)
-
-        # print('vqt shape: ', vqt[0].shape)
-
-        # PREVENT SIZE ALIGMENT ERROR
-        # padding smaller frames, if the hop_length is not power of 2
-        # max_time_axis_frame = max(vqt_i.shape[-2] for vqt_i in vqt)
-        min_time_axis_frame = min(vqt_i.shape[-2] for vqt_i in vqt)
-        # print('max_time_axis_frame: ', max_time_axis_frame)
-        # print('min_time_axis_frame: ', min_time_axis_frame)
-        # vqt = [nn.functional.pad(vqt_i, (0, 0, max_time_axis_frame - vqt_i.shape[-2], 0), mode='constant', value=0) for vqt_i in vqt]
-        vqt = [nn.functional.interpolate(vqt_i, size=(min_time_axis_frame, 2), mode='bilinear', align_corners=False) for vqt_i in vqt]
-
-        # for vqt_i in vqt:
-        #     print(vqt_i.shape)
-
-        vqt = torch.cat(vqt, dim=1)
+        vqt = _cqt_octaves(x, self.hop_length, self.lowpass_filter, kernels)
         vqt = vqt[:,-self.n_bins:,:]    # Removing unwanted bottom bins
         vqt = vqt * self.downsample_factor
 
