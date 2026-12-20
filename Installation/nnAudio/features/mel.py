@@ -61,7 +61,7 @@ class MelSpectrogram(nn.Module):
         The ending frequency for the highest Mel filter bank.
 
     norm :
-        if 1, divide the triangular mel weights by the width of the mel band
+        if 1 or ``'slaney'``, divide the triangular mel weights by the width of the mel band
         (area normalization, AKA 'slaney' default in librosa).
         Otherwise, leave all the triangles aiming for
         a peak value of 1.0
