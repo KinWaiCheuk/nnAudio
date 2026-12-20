@@ -3,7 +3,11 @@ import torch
 import torch.nn as nn
 import time
 from ..utils import *
+from ..utils import _TORCH_GTE_1_7
 import scipy
+
+# PyTorch 1.6 always returns real/imaginary pairs.
+_STFT_OPTIONS = {"return_complex": False} if _TORCH_GTE_1_7 else {}
 
 
 def _to_batch_len(x):
@@ -167,7 +171,7 @@ class Combined_Frequency_Periodicity(nn.Module):
             window=h,
             onesided=False,
             pad_mode="constant",
-            return_complex=False
+            **_STFT_OPTIONS,
         )
         tfr0 = torch.sqrt(tfr0.pow(2).sum(-1)) / torch.norm(
             h
@@ -416,7 +420,7 @@ class CFP(nn.Module):
             window=h,
             onesided=False,
             pad_mode="constant",
-            return_complex=False
+            **_STFT_OPTIONS,
         )
         tfr0 = torch.sqrt(tfr0.pow(2).sum(-1)) / torch.norm(
             h

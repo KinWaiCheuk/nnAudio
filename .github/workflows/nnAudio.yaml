@@ -18,6 +18,10 @@ jobs:
       matrix:
         python-version: ['3.8', '3.9', '3.10']
         torch-version: ['1.11.0', '1.12.0', '1.13.0', '2.1.0']
+        include:
+          # Exercise the real/imaginary STFT API at the supported minimum.
+          - python-version: '3.8'
+            torch-version: '1.6.0'
         exclude:
             # excludes torch 2.1 on older python versions
             - python-version: '3.8'

@@ -103,7 +103,7 @@ Numpy >= 1.14.5
 
 Scipy >= 1.2.0
 
-PyTorch >= 1.6.0 (Griffin-Lim only available after 1.6.0)
+PyTorch >= 1.6.0 (including Griffin-Lim)
 
 Python >= 3.6
 
