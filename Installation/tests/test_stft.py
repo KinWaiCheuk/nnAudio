@@ -23,6 +23,42 @@ else:
 example_y, example_sr = librosa.load(librosa.example('vibeace', hq=False))
 
 
+@pytest.mark.parametrize("device", device_args)
+@pytest.mark.parametrize("kernel_norm, peak", [(None, 16), (1, 0.5), (2, 16 / np.sqrt(24))])
+def test_stft_kernel_norm(device, kernel_norm, peak):
+    # A 64-point periodic Hann window has sum 32 and squared sum 24.
+    x = torch.cos(2 * np.pi * 4 * torch.arange(64, device=device) / 64)
+    stft = STFT(n_fft=64, center=False, kernel_norm=kernel_norm, verbose=False).to(device)
+    magnitude = stft(x, output_format="Magnitude")
+    assert magnitude[0, 4, 0].item() == pytest.approx(peak, rel=1e-3)
+
+
+@pytest.mark.parametrize("device", device_args)
+@pytest.mark.parametrize("kernel_norm", [1, 2])
+def test_stft_kernel_norm_inverse(device, kernel_norm, monkeypatch):
+    if device.startswith("cuda") and hasattr(torch.backends.cudnn, "allow_tf32"):
+        monkeypatch.setattr(torch.backends.cudnn, "allow_tf32", False)
+
+    x = torch.linspace(-1, 1, 256, device=device).unsqueeze(0)
+    stft = STFT(
+        n_fft=64,
+        win_length=32,
+        hop_length=8,
+        iSTFT=True,
+        kernel_norm=kernel_norm,
+        verbose=False,
+    ).to(device)
+    reconstructed = stft.inverse(stft(x), length=x.shape[-1])
+    assert torch.allclose(reconstructed, x, rtol=1e-5, atol=1e-3)
+
+
+def test_stft_invalid_kernel_norm():
+    with pytest.raises(ValueError, match="kernel_norm"):
+        STFT(n_fft=64, kernel_norm=3, verbose=False)
+    with pytest.raises(ValueError, match="window"):
+        STFT(n_fft=64, window=("general_cosine", [0.0]), kernel_norm=1, verbose=False)
+
+
 @pytest.mark.parametrize("n_fft, hop_length, window", stft_parameters)
 @pytest.mark.parametrize("device", [*device_args])
 def test_inverse2(n_fft, hop_length, window, device):
