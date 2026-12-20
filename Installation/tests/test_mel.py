@@ -5,6 +5,7 @@ from scipy.signal import chirp, sweep_poly
 import sys
 sys.path.insert(0, './')
 from nnAudio.Spectrogram import *
+from nnAudio.librosa_functions import ParameterError
 from parameters import *
 import warnings
 
@@ -30,6 +31,25 @@ def test_mel_spectrogram(n_fft, win_length, device):
     X = melspec(torch.tensor(x, device=device).unsqueeze(0)).squeeze()
     X_librosa = librosa.feature.melspectrogram(y=x, n_fft=n_fft, win_length=win_length, hop_length=512)
     assert np.allclose(X.cpu(), X_librosa, rtol=1e-3, atol=1e-3)
+
+
+@pytest.mark.parametrize("device", [*device_args])
+def test_mel_spectrogram_slaney_norm(device):
+    x = example_y
+    melspec = MelSpectrogram(norm="slaney", verbose=False).to(device)
+    X = melspec(torch.tensor(x, device=device).unsqueeze(0)).squeeze()
+    X_librosa = librosa.feature.melspectrogram(y=x, norm="slaney")
+    assert np.allclose(X.cpu(), X_librosa, rtol=1e-3, atol=1e-3)
+
+
+def test_mel_spectrogram_unsupported_norm():
+    with pytest.raises(ParameterError, match="Unsupported norm"):
+        MelSpectrogram(norm=2, verbose=False)
+
+
+def test_mfcc_invalid_amin():
+    with pytest.raises(ParameterError, match="amin"):
+        MFCC(amin=0, verbose=False)
 
 
 @pytest.mark.parametrize("device", [*device_args])
