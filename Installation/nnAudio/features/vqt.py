@@ -147,9 +147,13 @@ class VQT(torch.nn.Module):
             
             cqt_kernels_real = torch.tensor(basis.real.astype(np.float32)).unsqueeze(1)
             cqt_kernels_imag = torch.tensor(basis.imag.astype(np.float32)).unsqueeze(1)
-            
-            self.register_buffer("cqt_kernels_real_{}".format(i), cqt_kernels_real)
-            self.register_buffer("cqt_kernels_imag_{}".format(i), cqt_kernels_imag)            
+
+            if trainable:
+                self.register_parameter("cqt_kernels_real_{}".format(i), nn.Parameter(cqt_kernels_real))
+                self.register_parameter("cqt_kernels_imag_{}".format(i), nn.Parameter(cqt_kernels_imag))
+            else:
+                self.register_buffer("cqt_kernels_real_{}".format(i), cqt_kernels_real)
+                self.register_buffer("cqt_kernels_imag_{}".format(i), cqt_kernels_imag)
             
 
     def _load_from_state_dict(self, state_dict, prefix, local_metadata, *args, **kwargs):

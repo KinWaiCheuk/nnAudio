@@ -102,16 +102,21 @@ def test_vqt_gamma_zero_uneven_hop(hop, length):
 
 
 @pytest.mark.parametrize("hop", [96, 441])
-def test_vqt_legacy_early_downsampling(hop):
+@pytest.mark.parametrize("trainable", [False, True])
+def test_vqt_legacy_early_downsampling(hop, trainable):
     # Both hops used to select the same factor (16) and buffers as hop 512.
     options = dict(n_bins=36, pad_mode="constant", verbose=False)
     legacy = VQT(hop_length=512, **options).state_dict()
     legacy._metadata[""]["version"] = 1
-    layer = VQT(hop_length=hop, **options)
+    layer = VQT(hop_length=hop, trainable=trainable, **options)
     x = torch.randn(4096, generator=torch.Generator().manual_seed(141))
-    expected = layer(x)
+    expected = layer(x).detach()
     layer.load_state_dict(legacy)
-    assert torch.allclose(layer(x), expected)
+    assert torch.allclose(layer(x).detach(), expected)
+    if trainable:
+        params = list(layer.parameters())
+        assert len(params) == 2 * layer.n_octaves
+        assert all(p.requires_grad for p in params)
 
 
 @pytest.mark.parametrize("device", [*device_args])
@@ -135,3 +140,82 @@ def test_vqt(device):
         # print('v1 shape: ', V1.shape)
         # print('v2 shape: ', V2.shape)
         assert np.allclose(V1,V2,1e-3,0.8)
+
+
+@pytest.mark.parametrize("device", [*device_args])
+@pytest.mark.parametrize("hop_length", [64, 65])
+def test_vqt_trainable_updates_kernels(device, hop_length):
+    # fmin=62.5 and n_bins=35 exercise early downsampling (hop=64) and partial-octave slicing.
+    layer = VQT(
+        sr=8000,
+        fmin=62.5,
+        n_bins=35,
+        hop_length=hop_length,
+        gamma=24,
+        trainable=True,
+        verbose=False,
+    ).to(device)
+    params = list(layer.parameters())
+    assert len(params) == 2 * layer.n_octaves
+    assert all(p.requires_grad for p in params)
+
+    x = torch.randn(1, 2048, generator=torch.Generator().manual_seed(141)).to(device)
+    before_params = [p.detach().clone() for p in params]
+    before_out = layer(x).detach()
+
+    optimizer = torch.optim.SGD(params, lr=0.1)
+    optimizer.zero_grad()
+    loss = layer(x).pow(2).sum()
+    loss.backward()
+    assert all(p.grad is not None and torch.isfinite(p.grad).all() for p in params)
+    assert all(p.grad.abs().max().item() > 0 for p in params)
+
+    optimizer.step()
+    assert all(not torch.equal(prev, cur) for prev, cur in zip(before_params, params))
+    assert not torch.equal(layer(x).detach(), before_out)
+
+    # Zero input in Magnitude mode should remain finite (guards sqrt(x + 1e-8) gradient).
+    optimizer.zero_grad()
+    layer(torch.zeros_like(x), output_format="Magnitude").sum().backward()
+    assert all(p.grad is not None and torch.isfinite(p.grad).all() for p in params)
+
+
+@pytest.mark.parametrize("device", [*device_args])
+def test_vqt_trainable_state_dict_compat(device):
+    options = dict(
+        sr=8000,
+        fmin=62.5,
+        n_bins=35,
+        hop_length=64,
+        gamma=24,
+        output_format="Complex",
+        verbose=False,
+    )
+    frozen = VQT(trainable=False, **options).to(device)
+    trainable = VQT(trainable=True, **options).to(device)
+
+    assert list(frozen.parameters()) == []
+    assert set(trainable.state_dict().keys()) == set(frozen.state_dict().keys())
+
+    x = torch.randn(1, 2048, generator=torch.Generator().manual_seed(141)).to(device)
+    frozen_out = frozen(x)
+    assert torch.equal(trainable(x).detach(), frozen_out)
+
+    # Mutate trainable weights first so loading frozen state_dict must actually restore them.
+    with torch.no_grad():
+        for p in trainable.parameters():
+            p.mul_(0.5)
+    mutated_out = trainable(x).detach()
+    assert not torch.equal(mutated_out, frozen_out)
+
+    trainable.load_state_dict(frozen.state_dict(), strict=True)
+    assert all(p.requires_grad for p in trainable.parameters())
+    assert torch.equal(trainable(x).detach(), frozen_out)
+
+    # Loading a trained checkpoint back into a frozen layer preserves updated outputs.
+    with torch.no_grad():
+        for p in trainable.parameters():
+            p.mul_(0.5)
+    frozen.load_state_dict(trainable.state_dict(), strict=True)
+    assert list(frozen.parameters()) == []
+    assert torch.allclose(frozen(x), mutated_out)
