@@ -20,12 +20,11 @@ sz_float = 4  # size of a float
 epsilon = 1e-8  # fudge factor for normalization
 
 # Acquires and parses the PyTorch version
-__TORCH_GTE_1_7 = False
 split_version = torch.__version__.split(".")
 major_version = int(split_version[0])
 minor_version = int(split_version[1])
-if major_version > 1 or (major_version == 1 and minor_version >= 7):
-    __TORCH_GTE_1_7 = True
+_TORCH_GTE_1_7 = (major_version, minor_version) >= (1, 7)
+if _TORCH_GTE_1_7:
     import torch.fft
 
     if "torch.fft" not in sys.modules:
@@ -33,20 +32,15 @@ if major_version > 1 or (major_version == 1 and minor_version >= 7):
 
 
 def rfft_fn(x, n=None, onesided=False):
-    if __TORCH_GTE_1_7:
-        # `torch.fft` does not implement half/bfloat16 on CPU or CUDA, so a
-        # half-precision model (via `.half()` or autocast) would crash here with
-        # "Unsupported dtype Half". Compute the transform in float32 and cast the
-        # result back, so MFCC/CFP support half precision like the conv-based
-        # transforms (STFT, MelSpectrogram, CQT, VQT). The float32/float64 path
-        # is unchanged.
-        if x.dtype in (torch.float16, torch.bfloat16):
-            y = torch.fft.fft(x.float())
-            return torch.view_as_real(y).to(x.dtype)
-        y = torch.fft.fft(x)
-        return torch.view_as_real(y)
+    # Neither FFT API reliably supports half precision across devices.
+    half = x.dtype in (torch.float16, torch.bfloat16)
+    signal = x.float() if half else x
+    if _TORCH_GTE_1_7:
+        result = torch.view_as_real(torch.fft.fft(signal))
     else:
-        return torch.rfft(x, n, onesided=onesided)
+        # torch.rfft requires the number of transformed dimensions.
+        result = torch.rfft(signal, 1 if n is None else n, onesided=onesided)
+    return result.to(x.dtype) if half else result
 
 ## --------------------------- Filter Design ---------------------------##
 def torch_window_sumsquare(w, n_frames, stride, n_fft, power=2):
