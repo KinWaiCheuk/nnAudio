@@ -4,7 +4,6 @@ import torch
 import numpy as np
 from time import time
 from ..utils import *
-from scipy.signal import get_window
 
 
 class STFTBase(nn.Module):
@@ -18,7 +17,7 @@ class STFTBase(nn.Module):
         # If the input spectrogram contains only half of the n_fft
         # Use extend_fbins function to get back another half
         if onesided:
-            X = extend_fbins(X)  # extend freq
+            X = extend_fbins(X, self.n_fft)
         X_real, X_imag = X[:, :, :, 0], X[:, :, :, 1]
 
         # broadcast dimensions to support 2D convolution
@@ -28,7 +27,13 @@ class STFTBase(nn.Module):
         b2 = conv2d(X_imag_bc, kernel_sin, stride=(1, 1))
         # compute real and imag part. signal lies in the real part
         real = a1 - b2
-        real = real.squeeze(-2) * self.window_mask
+        # Only the original window taps should participate in training.
+        window_mask = self.window_mask
+        padding = self.n_fft - window_mask.shape[1]
+        if padding:
+            left = padding // 2
+            window_mask = nn.functional.pad(window_mask, (0, 0, left, padding - left))
+        real = real.squeeze(-2) * window_mask
 
         # Normalize the amplitude with n_fft
         real /= self.n_fft
@@ -41,7 +46,7 @@ class STFTBase(nn.Module):
         # Unless the input spectrograms have different time steps
         if hasattr(self, "w_sum") == False or refresh_win == True:
             self.w_sum = torch_window_sumsquare(
-                self.window_mask.flatten(), X.shape[2], self.stride, self.n_fft
+                window_mask.flatten(), X.shape[2], self.stride, self.n_fft
             ).flatten()
             self.nonzero_indices = self.w_sum > 1e-10
         else:
@@ -215,8 +220,10 @@ class STFT(STFTBase):
         kernel_cos = torch.tensor(kernel_cos, dtype=torch.float)
 
         # In this way, the inverse kernel and the forward kernel do not share the same memory...
-        kernel_sin_inv = torch.cat((kernel_sin, -kernel_sin[1:-1].flip(0)), 0)
-        kernel_cos_inv = torch.cat((kernel_cos, kernel_cos[1:-1].flip(0)), 0)
+        # The last positive bin has a distinct negative partner for odd n_fft.
+        stop = -1 if n_fft % 2 == 0 else None
+        kernel_sin_inv = torch.cat((kernel_sin, -kernel_sin[1:stop].flip(0)), 0)
+        kernel_cos_inv = torch.cat((kernel_cos, kernel_cos[1:stop].flip(0)), 0)
 
         if iSTFT:
             self.register_buffer("kernel_sin_inv", kernel_sin_inv.unsqueeze(-1))
@@ -252,6 +259,23 @@ class STFT(STFTBase):
             )
         else:
             pass
+
+    def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
+        # Older odd-size checkpoints lack one row in each fixed inverse kernel.
+        # Mirror the saved row so assign=True keeps its dtype and device,
+        # even when the destination module was initialized on meta.
+        if self.iSTFT and self.n_fft % 2:
+            split = self.wsin.shape[0]
+            for name in ("kernel_sin_inv", "kernel_cos_inv"):
+                key = prefix + name
+                kernel = getattr(self, name)
+                saved = state_dict.get(key)
+                if isinstance(saved, torch.Tensor) and saved.shape == kernel[:-1].shape:
+                    mirror = saved[split - 1 : split]
+                    if name == "kernel_sin_inv":
+                        mirror = -mirror
+                    state_dict[key] = torch.cat((saved[:split], mirror, saved[split:]))
+        super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
 
     def forward(self, x, output_format=None):
         """
@@ -489,10 +513,10 @@ class iSTFT(STFTBase):
             sr=sr,
             verbose=False,
         )
-        window_mask = get_window(window, int(win_length), fftbins=True)
 
-        # For inverse, the Fourier kernels do not need to be windowed
-        window_mask = torch.tensor(window_mask).unsqueeze(0).unsqueeze(-1)
+        # Preserve the unpadded shape used in standalone iSTFT checkpoints.
+        left = (n_fft - win_length) // 2
+        window_mask = torch.tensor(window_mask[left : left + win_length]).view(1, -1, 1)
 
         # kernel_sin and kernel_cos have the shape (freq_bins, 1, n_fft, 1) to support 2D Conv
         kernel_sin = torch.tensor(kernel_sin, dtype=torch.float).unsqueeze(-1)

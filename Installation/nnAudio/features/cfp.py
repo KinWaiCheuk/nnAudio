@@ -3,7 +3,26 @@ import torch
 import torch.nn as nn
 import time
 from ..utils import *
+from ..utils import _TORCH_GTE_1_7
 import scipy
+
+# PyTorch 1.6 always returns real/imaginary pairs.
+_STFT_OPTIONS = {"return_complex": False} if _TORCH_GTE_1_7 else {}
+
+
+def _to_batch_len(x):
+    """Accept ``(len_audio)``, ``(num_audio, len_audio)`` or
+    ``(num_audio, 1, len_audio)`` like the other layers; ``torch.stft`` needs 2-D."""
+    if x.dim() == 1:
+        return x.unsqueeze(0)
+    if x.dim() == 2:
+        return x
+    if x.dim() == 3 and x.shape[1] == 1:
+        return x.squeeze(1)
+    raise ValueError(
+        "Input should have shape (len_audio), (num_audio, len_audio) or "
+        f"(num_audio, 1, len_audio), got {tuple(x.shape)}"
+    )
 
 
 class Combined_Frequency_Periodicity(nn.Module):
@@ -135,6 +154,7 @@ class Combined_Frequency_Periodicity(nn.Module):
         return spec, ceps
 
     def forward(self, x):
+        x = _to_batch_len(x)
         # torch.stft has no half kernel on CPU: compute half input in float32
         out_dtype = x.dtype
         half = out_dtype in (torch.float16, torch.bfloat16)
@@ -151,7 +171,7 @@ class Combined_Frequency_Periodicity(nn.Module):
             window=h,
             onesided=False,
             pad_mode="constant",
-            return_complex=False
+            **_STFT_OPTIONS,
         )
         tfr0 = torch.sqrt(tfr0.pow(2).sum(-1)) / torch.norm(
             h
@@ -383,6 +403,7 @@ class CFP(nn.Module):
         return spec, ceps
 
     def forward(self, x):
+        x = _to_batch_len(x)
         # torch.stft has no half kernel on CPU: compute half input in float32
         out_dtype = x.dtype
         half = out_dtype in (torch.float16, torch.bfloat16)
@@ -399,7 +420,7 @@ class CFP(nn.Module):
             window=h,
             onesided=False,
             pad_mode="constant",
-            return_complex=False
+            **_STFT_OPTIONS,
         )
         tfr0 = torch.sqrt(tfr0.pow(2).sum(-1)) / torch.norm(
             h
