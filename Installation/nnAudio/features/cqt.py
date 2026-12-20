@@ -845,12 +845,21 @@ def _odd_hop_octaves(x, hop, lowpass_filter, kernels):
         else:
             padded = padding(x)
         # Gather only the windows needed on the requested frame grid.
-        taps = torch.arange(kernel_real.shape[-1], device=x.device)
-        phase = (centers % phases).unsqueeze(1)
-        samples = (centers // phases).unsqueeze(1) + taps
-        windows = padded.reshape(batch, phases, -1)[:, phase, samples]
+        width = kernel_real.shape[-1]
+        padded = padded.reshape(batch, phases, -1)
+        phase, start = centers % phases, centers // phases
+        if padded.requires_grad:
+            # Indexing a stride-one unfold would allocate its full gradient.
+            samples = start[:, None] + torch.arange(width, device=x.device)
+            windows = padded[:, phase[:, None], samples]
+        else:
+            # Unfold is a view. Index whole windows without a frames x width
+            # tensor of sample indices.
+            windows = padded.unfold(-1, width, 1)[:, phase, start]
         real = nn.functional.linear(windows, kernel_real[:, 0])
         imag = nn.functional.linear(windows, -kernel_imag[:, 0])
+        # The suspended generator would keep these into the next lowpass.
+        del windows, padded, filtered
         yield torch.stack((real, imag), -1).transpose(1, 2)
 
 
