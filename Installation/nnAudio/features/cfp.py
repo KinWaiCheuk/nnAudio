@@ -6,6 +6,21 @@ from ..utils import *
 import scipy
 
 
+def _to_batch_len(x):
+    """Accept ``(len_audio)``, ``(num_audio, len_audio)`` or
+    ``(num_audio, 1, len_audio)`` like the other layers; ``torch.stft`` needs 2-D."""
+    if x.dim() == 1:
+        return x.unsqueeze(0)
+    if x.dim() == 2:
+        return x
+    if x.dim() == 3 and x.shape[1] == 1:
+        return x.squeeze(1)
+    raise ValueError(
+        "Input should have shape (len_audio), (num_audio, len_audio) or "
+        f"(num_audio, 1, len_audio), got {tuple(x.shape)}"
+    )
+
+
 class Combined_Frequency_Periodicity(nn.Module):
     """
     Vectorized version of the code in https://github.com/leo-so/VocalMelodyExtPatchCNN/blob/master/MelodyExt.py.
@@ -135,6 +150,7 @@ class Combined_Frequency_Periodicity(nn.Module):
         return spec, ceps
 
     def forward(self, x):
+        x = _to_batch_len(x)
         # torch.stft has no half kernel on CPU: compute half input in float32
         out_dtype = x.dtype
         half = out_dtype in (torch.float16, torch.bfloat16)
@@ -383,6 +399,7 @@ class CFP(nn.Module):
         return spec, ceps
 
     def forward(self, x):
+        x = _to_batch_len(x)
         # torch.stft has no half kernel on CPU: compute half input in float32
         out_dtype = x.dtype
         half = out_dtype in (torch.float16, torch.bfloat16)
