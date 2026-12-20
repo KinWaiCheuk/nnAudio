@@ -7,6 +7,11 @@ To make sure nnAudio would not become broken when updating librosa
 import numpy as np
 import warnings
 
+
+class ParameterError(ValueError):
+    """Raised for an invalid parameter, like librosa's ``ParameterError``."""
+
+
 ### ----------------Functions for generating kenral for Mel Spectrogram------------ ###
 # This code is equalvant to from librosa.filters import mel
 # By doing so, we can run nnAudio without installing librosa
@@ -398,10 +403,10 @@ def get_mel(
         If `None`, use `fmax = sr / 2.0`
     htk       : bool [scalar]
         use HTK formula instead of Slaney
-    norm : {None, 1, np.inf} [scalar]
-        if 1, divide the triangular mel weights by the width of the mel band
-        (area normalization).  Otherwise, leave all the triangles aiming for
-        a peak value of 1.0
+    norm : {None, 1, 'slaney', np.inf} [scalar]
+        if 1 or 'slaney', divide the triangular mel weights by the width of
+        the mel band (area normalization).  Otherwise, leave all the triangles
+        aiming for a peak value of 1.0
     dtype : np.dtype
         The data type of the output basis.
         By default, uses 32-bit (single-precision) floating point.
@@ -443,6 +448,10 @@ def get_mel(
 
     if fmax is None:
         fmax = float(sr) / 2
+
+    # librosa calls the area normalization 'slaney'
+    if isinstance(norm, str) and norm == "slaney":
+        norm = 1
 
     if norm is not None and norm != 1 and norm != np.inf:
         raise ParameterError("Unsupported norm: {}".format(repr(norm)))
