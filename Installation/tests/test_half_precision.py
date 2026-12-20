@@ -56,9 +56,21 @@ def blackmanharris(monkeypatch):
 mfcc_cases = [(torch.float16, 0.3, 3e-3), (torch.bfloat16, 1.0, 6e-2)]
 
 
+def reflection_pad_supported(device, dtype):
+    try:
+        torch.nn.functional.pad(torch.zeros(1, 1, 2, device=device, dtype=dtype), (1, 1), mode="reflect")
+    except RuntimeError:
+        return False
+    return True
+
+
 @pytest.mark.parametrize("dtype, amplitude, tolerance", mfcc_cases)
 @pytest.mark.parametrize("device", [*device_args])
 def test_mfcc_half(device, dtype, amplitude, tolerance):
+    # STFT pads half input as is on CUDA (it computes in float32 on CPU), and
+    # PyTorch 1.6 has no CUDA bfloat16 kernel for reflection padding.
+    if device.startswith("cuda") and not reflection_pad_supported(device, dtype):
+        pytest.skip(f"PyTorch {torch.__version__} has no {dtype} reflection padding on {device}")
     signal = (x * amplitude).to(device).unsqueeze(0)
     ref = MFCC(sr=sr).to(device)(signal)
     out = MFCC(sr=sr).to(device).to(dtype)(signal.to(dtype))
