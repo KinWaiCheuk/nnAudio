@@ -41,7 +41,7 @@ Numpy >= 1.14.5
 
 Scipy >= 1.2.0
 
-PyTorch >= 1.6.0 (Griffin-Lim only available after 1.6.0)
+PyTorch >= 1.6.0 (including Griffin-Lim)
 
 Python >= 3.6
 
@@ -159,12 +159,42 @@ The speed test is conducted using three different machines, and it shows that nn
     :alt: Speed test across different machines
     
     
-Trainable kernals
+Trainable kernels
 *****************
 
-Fourier basis in :func:`~nnAudio.features.stft.STFT` can be set trainable by using ``trainable=True`` argument. Fourier basis in :func:`~nnAudio.features.mel.MelSpectrogram` can be also set trainable by using `trainable_STFT=True`, and Mel filter banks can be set trainable using ``trainable_mel=False`` argument. The same goes for :func:`~nnAudio.features.cqt.CQT`.
+To learn just the Mel filter bank, set ``trainable_mel=True`` on
+:class:`~nnAudio.features.mel.MelSpectrogram`. By default the filters are
+fixed buffers, so an optimizer will not update them. The Fourier kernels
+are controlled independently by ``trainable_STFT``.
 
-The follow demonstrations are avaliable on Google colab.
+This CPU example checks which weights receive gradients for a one-second
+tone. The mean energy is a simple test loss; in a model, backpropagate your
+task loss instead.
+
+.. code-block:: python
+
+    import math
+
+    import torch
+    from nnAudio import features
+
+    sr = 16000
+    t = torch.arange(sr, dtype=torch.float32) / sr
+    tone = torch.sin(2 * math.pi * 440 * t)
+    layer = features.MelSpectrogram(
+        sr=sr, n_fft=512, hop_length=160, n_mels=40,
+        trainable_mel=True, trainable_STFT=False, verbose=False,
+    )
+
+    mel = layer(tone)
+    mel.mean().backward()
+    assert layer.mel_basis.grad is not None
+    assert not list(layer.stft.parameters())
+
+For a standalone :class:`~nnAudio.features.stft.STFT` or
+:class:`~nnAudio.features.cqt.CQT` layer, use ``trainable=True``.
+
+See also these Colab demonstrations:
 
 * `Trainable STFT Kernel <https://colab.research.google.com/drive/12VwjKSuXFkXCQd1hr3KUZ2bqzFEe-O6L>`__
 * `Trainable Mel Kernel <https://colab.research.google.com/drive/1UtswBYWhVxDNBRDajWzyplZfMiqENCEF>`__

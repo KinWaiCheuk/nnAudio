@@ -41,19 +41,19 @@ class STFTBase(nn.Module):
         # Overlap and Add algorithm to connect all the frames
         real = overlap_add(real, self.stride)
 
-        # Prepare the window sumsqure for division
-        # Only need to create this window once to save time
-        # Unless the input spectrograms have different time steps
-        if hasattr(self, "w_sum") == False or refresh_win == True:
-            self.w_sum = torch_window_sumsquare(
+        # A trainable window needs its current values and a fresh autograd graph.
+        cacheable = not self.window_mask.requires_grad
+        if cacheable and not refresh_win and getattr(self, "w_sum", None) is not None:
+            w_sum, nonzero = self.w_sum, self.nonzero_indices
+        else:
+            w_sum = torch_window_sumsquare(
                 window_mask.flatten(), X.shape[2], self.stride, self.n_fft
             ).flatten()
-            self.nonzero_indices = self.w_sum > 1e-10
-        else:
-            pass
-        real[:, self.nonzero_indices] = real[:, self.nonzero_indices].div(
-            self.w_sum[self.nonzero_indices]
-        )
+            nonzero = w_sum > 1e-10
+            self.w_sum = w_sum if cacheable else None
+            self.nonzero_indices = nonzero if cacheable else None
+        real[:, nonzero] = real[:, nonzero].div(w_sum[nonzero])
+
         # Remove padding
         if length is None:
             if self.center:
@@ -449,6 +449,11 @@ class iSTFT(STFTBase):
         Determine if the window function is trainable or not.
         Default value is ``False``.
 
+    refresh_win : bool
+        Recompute the window normalization on each call (default ``True``).
+        Set to ``False`` to reuse it for fixed windows with a constant frame count.
+        Trainable windows always recompute the normalization.
+
     verbose : bool
         If ``True``, it shows layer information. If ``False``, it suppresses all prints.
 
@@ -557,8 +562,8 @@ class iSTFT(STFTBase):
         To make sure the inverse STFT has the same output length of the original waveform, please
         set `length` as your intended waveform length. By default, ``length=None``,
         which will remove ``n_fft//2`` samples from the start and the end of the output.
-        If your input spectrograms X are of the same length, please use ``refresh_win=None`` to increase
-        computational speed.
+        ``refresh_win=None`` uses the constructor setting. Only fixed windows
+        with a constant frame count can reuse normalization with ``refresh_win=False``.
         """
         if refresh_win == None:
             refresh_win = self.refresh_win
