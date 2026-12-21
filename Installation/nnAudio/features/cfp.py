@@ -212,7 +212,8 @@ class Combined_Frequency_Periodicity(nn.Module):
     def nonlinear_func(self, X, g, cutoff):
         cutoff = int(cutoff)
         if g != 0:
-            X = torch.relu(X)
+            # clone: relu keeps its output for the backward pass, so zero a copy
+            X = torch.relu(X).clone()
             X[:, :, :cutoff] = 0
             X[:, :, -cutoff:] = 0
             X = X.pow(g)
@@ -459,7 +460,8 @@ class CFP(nn.Module):
     def nonlinear_func(self, X, g, cutoff):
         cutoff = int(cutoff)
         if g != 0:
-            X = torch.relu(X)
+            # clone: relu keeps its output for the backward pass, so zero a copy
+            X = torch.relu(X).clone()
             X[:, :, :cutoff] = 0
             X[:, :, -cutoff:] = 0
             X = X.pow(g)
