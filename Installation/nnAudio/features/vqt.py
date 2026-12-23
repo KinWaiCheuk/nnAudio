@@ -15,7 +15,7 @@ class VQT(torch.nn.Module):
     using the original input parameters, even with early downsampling.
     """
 
-    _version = 2
+    _version = 3
 
     def __init__(
         self, 
@@ -129,7 +129,7 @@ class VQT(torch.nn.Module):
         self.register_buffer('lenghts', lenghts)
         
         
-        my_sr = self.sr
+        my_sr = sr
         for i in range(self.n_octaves):
             if i > 0:
                 my_sr /= 2          
@@ -164,6 +164,16 @@ class VQT(torch.nn.Module):
                         del state_dict[key]
                     else:
                         state_dict[key] = buffer
+        # Before version 3 the kernels were built at the input sampling rate.
+        version = local_metadata.get("version", 1)
+        if (self.downsample_factor > 1 and version < 3) or (
+            self._legacy_downsampling and version < 2
+        ):
+            for i in range(self.n_octaves):
+                for part in ("real", "imag"):
+                    name = "cqt_kernels_{}_{}".format(part, i)
+                    if prefix + name in state_dict:
+                        state_dict[prefix + name] = getattr(self, name)
         super()._load_from_state_dict(state_dict, prefix, local_metadata, *args, **kwargs)
 
     def forward(self, x, output_format=None, normalization_type='librosa'):
@@ -197,11 +207,13 @@ class VQT(torch.nn.Module):
 
         vqt = _cqt_octaves(x, self.hop_length, self.lowpass_filter, kernels)
         vqt = vqt[:,-self.n_bins:,:]    # Removing unwanted bottom bins
-        vqt = vqt * self.downsample_factor
+        # The response of an Lp normalized kernel depends on its length
+        if self.basis_norm:
+            vqt = vqt * self.downsample_factor ** (1 - 1 / self.basis_norm)
 
         # Normalize again to get same result as librosa
         if normalization_type == 'librosa':
-            vqt = vqt * torch.sqrt(self.lenghts.view(-1,1,1))
+            vqt = vqt * torch.sqrt(self.lenghts.view(-1,1,1) * self.downsample_factor)
         elif normalization_type == 'convolutional':
             pass
         elif normalization_type == 'wrap':
