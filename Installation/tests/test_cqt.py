@@ -12,7 +12,6 @@ dir_path = os.path.dirname(os.path.realpath(__file__))
 
 from nnAudio.Spectrogram import *
 from parameters import *
-import warnings
 
 gpu_idx = 0  # Choose which GPU to use
 
@@ -20,7 +19,6 @@ gpu_idx = 0  # Choose which GPU to use
 if torch.cuda.is_available():
     device_args = ["cpu", f"cuda:{gpu_idx}"]
 else:
-    warnings.warn("GPU is not avaliable, testing only on CPU")
     device_args = ["cpu"]
 
 # librosa example audio for testing
@@ -267,11 +265,12 @@ def test_cqt_2010_v2_linear(device):
 
 
 @pytest.mark.parametrize("hop", [1024, 1148, 1280])
-def test_cqt_2010_v2_octave_hop_alignment(hop):
+@pytest.mark.parametrize("device", [*device_args])
+def test_cqt_2010_v2_octave_hop_alignment(hop, device):
     options = dict(sr=48000, n_bins=108, pad_mode="constant",
                    output_format="Complex", verbose=False)
-    x = torch.randn(131073, generator=torch.Generator().manual_seed(139))
-    actual = CQT2010v2(hop_length=hop, **options)(x)
+    x = torch.randn(131073, generator=torch.Generator().manual_seed(139)).to(device)
+    actual = CQT2010v2(hop_length=hop, **options).to(device)(x)
     assert actual.shape == (1, 108, 1 + len(x) // hop, 2)
 
     # Move an interior frame onto the reference grid without changing its audio.
@@ -280,7 +279,7 @@ def test_cqt_2010_v2_octave_hop_alignment(hop):
     center = frame * hop
     shift = -center % 256
     shifted = torch.nn.functional.pad(x, (shift, 0))
-    reference = CQT2010v2(hop_length=256, **options)(shifted)
+    reference = CQT2010v2(hop_length=256, **options).to(device)(shifted)
     expected = reference[:, :, (center + shift) // 256]
     assert actual[:, :, frame].shape == expected.shape
     assert torch.allclose(actual[:, :, frame], expected, rtol=1e-4, atol=1e-5)

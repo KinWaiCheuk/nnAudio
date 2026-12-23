@@ -1,0 +1,25 @@
+name: GPU report summary
+on:
+  pull_request:
+    branches:
+      - master
+    # Refresh the summary when the author updates the hidden comment.
+    types: [opened, reopened, synchronize, edited]
+permissions:
+  contents: read
+jobs:
+  gpu-report:
+    runs-on: ubuntu-latest
+    steps:
+      # Read PR metadata with the script from master.
+      - uses: actions/checkout@v5
+        with:
+          ref: master
+          fetch-depth: 0
+          filter: blob:none
+      - name: Summarize GPU test coverage
+        run: |
+          git fetch --quiet origin "refs/pull/${{ github.event.pull_request.number }}/head"
+          # Only for the pull request that adds this check, because master doesn't have it yet
+          [ -f Installation/tests/gpu_report.py ] || git checkout --quiet FETCH_HEAD -- Installation/tests/gpu_report.py
+          python3 Installation/tests/gpu_report.py --check

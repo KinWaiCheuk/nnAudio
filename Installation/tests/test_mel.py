@@ -6,7 +6,6 @@ import sys
 sys.path.insert(0, './')
 from nnAudio.Spectrogram import *
 from parameters import *
-import warnings
 
 
 gpu_idx=0 # Choose which GPU to use
@@ -15,7 +14,6 @@ gpu_idx=0 # Choose which GPU to use
 if torch.cuda.is_available():
     device_args = ['cpu', f'cuda:{gpu_idx}']
 else:
-    warnings.warn("GPU is not avaliable, testing only on CPU")
     device_args = ['cpu']
 
 # librosa example audio for testing

@@ -90,7 +90,7 @@ nnAudio is a fast-growing package. With the increasing number of feature request
 1. Invertible Constant Q Transform (CQT)
 
 
-(Quick tips for unit test: `cd` inside Installation folder, then type `pytest`. You need at least 1931 MiB GPU memory to pass all the unit tests)
+Run `pytest` from `Installation` to test your changes. CPU-only contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to include an optional GPU test report.
 
 Alternatively, you may also contribute by:
    1. Making a better demonstration code or tutorial
