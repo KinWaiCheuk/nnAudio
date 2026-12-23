@@ -266,6 +266,26 @@ def test_cqt_2010_v2_linear(device):
     assert np.allclose(X.cpu(), ground_truth, rtol=1e-3, atol=1e-3)
 
 
+@pytest.mark.parametrize("layer_class", [CQT2010, CQT2010v2, VQT])
+def test_cqt_window(layer_class):
+    x = torch.sin(2 * np.pi * 2489 / 22050 * torch.arange(44100))
+    options = dict(window="blackmanharris", verbose=False)
+    actual = layer_class(**options)(x)
+    # CQT1992v2 applies the window. Both use the same kernels in the top octave.
+    expected = CQT1992v2(**options)(x)
+    frame = actual.shape[-1] // 2
+    assert torch.allclose(actual[0, 72:, frame], expected[0, 72:, frame], rtol=1e-3, atol=1e-4)
+
+
+@pytest.mark.parametrize("layer_class", [CQT1992v2, CQT2010, CQT2010v2, VQT])
+def test_cqt_float_and_tuple_windows(layer_class):
+    x = torch.randn(22050, generator=torch.Generator().manual_seed(0))
+    kaiser = layer_class(window=("kaiser", 8.0), verbose=False)(x)
+    assert torch.allclose(layer_class(window=8.0, verbose=False)(x), kaiser)
+    tukey = layer_class(window=("tukey", 0.5), verbose=False)(x)
+    assert not torch.allclose(tukey, kaiser)
+
+
 @pytest.mark.parametrize("hop", [1024, 1148, 1280])
 def test_cqt_2010_v2_octave_hop_alignment(hop):
     options = dict(sr=48000, n_bins=108, pad_mode="constant",
