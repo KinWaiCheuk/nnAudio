@@ -286,6 +286,76 @@ def test_cqt_2010_v2_octave_hop_alignment(hop):
     assert torch.allclose(actual[:, :, frame], expected, rtol=1e-4, atol=1e-5)
 
 
+@pytest.mark.parametrize("sr,length", [(16000, 8000), (22050, 8192), (22050, 8200)])
+def test_cqt_2010_short_signal_reflect_padding_fallback(sr, length):
+    x = torch.randn(1, length, generator=torch.Generator().manual_seed(0))
+    cqt_reflect = CQT2010(sr=sr, pad_mode="reflect", verbose=False)
+    cqt_constant = CQT2010(sr=sr, pad_mode="constant", verbose=False)
+
+    with pytest.warns(UserWarning, match=rf"kernel size = {cqt_reflect.n_fft}\b"):
+        out = cqt_reflect(x)
+
+    ref = cqt_constant(x)
+    assert out.shape == ref.shape
+    assert torch.isfinite(out).all()
+    assert torch.allclose(out[:, :12, :], ref[:, :12, :])
+
+
+@pytest.mark.parametrize("sr,length", [(22050, 8256), (22050, 22050)])
+def test_cqt_2010_normal_length_no_reflect_fallback_warning(sr, length):
+    x = torch.randn(1, length, generator=torch.Generator().manual_seed(0))
+    cqt = CQT2010(sr=sr, pad_mode="reflect", verbose=False)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        out = cqt(x)
+
+    fallback_warnings = [
+        w
+        for w in caught
+        if issubclass(w.category, UserWarning)
+        and "padding with reflection mode" in str(w.message)
+    ]
+    assert not fallback_warnings
+    assert torch.isfinite(out).all()
+
+
+def test_get_cqt_complex2_custom_reflection_padding():
+    from nnAudio.utils import get_cqt_complex2
+
+    gen = torch.Generator().manual_seed(0)
+    kr = torch.randn(4, 1, 16, generator=gen)
+    ki = torch.randn(4, 1, 16, generator=gen)
+
+    # (a) ReflectionPad1d(5) on input len 8 fits without fallback despite len <= kernel_size // 2.
+    x_fit = torch.randn(1, 1, 8, generator=gen)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        out_fit = get_cqt_complex2(x_fit, kr, ki, hop_length=2, padding=torch.nn.ReflectionPad1d(5))
+    assert not caught
+    padded_fit = torch.nn.ReflectionPad1d(5)(x_fit)
+    expected_fit = torch.stack(
+        (
+            torch.nn.functional.conv1d(padded_fit, kr, stride=2),
+            -torch.nn.functional.conv1d(padded_fit, ki, stride=2),
+        ),
+        -1,
+    )
+    assert out_fit.shape == expected_fit.shape
+    assert torch.allclose(out_fit, expected_fit)
+
+    # (b) Asymmetric ReflectionPad1d((1, 9)) on input len 9 exceeds reflect limit and falls back with (1, 9) zero-pad.
+    x_asym = torch.randn(1, 1, 9, generator=gen)
+    with pytest.warns(UserWarning, match=r"kernel size = 16\b"):
+        out_asym = get_cqt_complex2(
+            x_asym, kr, ki, hop_length=2, padding=torch.nn.ReflectionPad1d((1, 9))
+        )
+    expected_asym = get_cqt_complex2(
+        x_asym, kr, ki, hop_length=2, padding=torch.nn.ConstantPad1d((1, 9), 0)
+    )
+    assert out_asym.shape == expected_asym.shape
+    assert torch.allclose(out_asym, expected_asym)
+
+
 if torch.cuda.is_available():
     x = torch.randn((4, 44100)).to(
         f"cuda:{gpu_idx}"

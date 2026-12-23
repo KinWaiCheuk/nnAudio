@@ -536,21 +536,25 @@ def get_cqt_complex2(
     a constant Q transform.” (1992)."""
 
     # STFT, converting the audio input from time domain to frequency domain
-    try:
-        x = padding(
-            x
-        )  # When center == True, we need padding at the beginning and ending
-    except:
+    kernel_size = (
+        cqt_kernels_real.shape[-1]
+        if wcos is None or wsin is None
+        else wcos.shape[-1]
+    )
+    if (
+        isinstance(padding, torch.nn.ReflectionPad1d)
+        and x.shape[-1] <= max(padding.padding)
+    ):
         warnings.warn(
-            f"\ninput size = {x.shape}\tkernel size = {cqt_kernels_real.shape[-1]}\n"
+            f"\ninput size = {x.shape}\tkernel size = {kernel_size}\n"
             "padding with reflection mode might not be the best choice, try using constant padding",
             UserWarning,
         )
-        x = torch.nn.functional.pad(
-            x, (cqt_kernels_real.shape[-1] // 2, cqt_kernels_real.shape[-1] // 2)
-        )
+        x = torch.nn.functional.pad(x, padding.padding)
+    else:
+        x = padding(x)  # When center == True, we need padding at the beginning and ending
 
-    if wcos == None or wsin == None:
+    if wcos is None or wsin is None:
         CQT_real = conv1d(x, cqt_kernels_real, stride=hop_length)
         CQT_imag = -conv1d(x, cqt_kernels_imag, stride=hop_length)
 
