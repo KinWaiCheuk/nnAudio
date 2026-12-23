@@ -27,6 +27,24 @@ else:
 example_y, example_sr = librosa.load(librosa.example('vibeace', hq=False))
 
 
+@pytest.mark.parametrize("output_format", ["Complex", "Phase"])
+@pytest.mark.parametrize(
+    "layer_class, options",
+    [(CQT1992, {}), (CQT2010, {"earlydownsample": False, "verbose": False})],
+)
+def test_cqt_phase_sign(layer_class, options, output_format):
+    # A tone at the center of bin 15
+    x = torch.sin(2 * np.pi * 440 * 2 ** (15 / 12) / 22050 * torch.arange(44100))
+    bins = dict(fmin=440, n_bins=24)
+    actual = layer_class(output_format=output_format, **bins, **options)(x)
+    expected = CQT1992v2(output_format="Complex", verbose=False, **bins)(x)
+    a, b = actual[0, 15, 10:-10], expected[0, 15, 10:-10]
+    difference = torch.atan2(
+        a[:, 1] * b[:, 0] - a[:, 0] * b[:, 1], a[:, 0] * b[:, 0] + a[:, 1] * b[:, 1]
+    )
+    assert difference.abs().max() < 0.1
+
+
 @pytest.mark.parametrize("device", [*device_args])
 def test_cqt_1992(device):
     # Log sweep case
