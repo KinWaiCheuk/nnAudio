@@ -286,6 +286,25 @@ def test_cqt_2010_v2_octave_hop_alignment(hop):
     assert torch.allclose(actual[:, :, frame], expected, rtol=1e-4, atol=1e-5)
 
 
+@pytest.mark.parametrize("normalization_type", ["librosa", "wrap"])
+@pytest.mark.parametrize("basis_norm", [1, 2])
+@pytest.mark.parametrize("layer_class", [CQT2010, CQT2010v2])
+def test_cqt_2010_early_downsampling_scale(layer_class, basis_norm, normalization_type):
+    x = torch.sin(2 * np.pi * 220 / 22050 * torch.arange(44100))
+    options = dict(sr=22050, n_bins=48, basis_norm=basis_norm, verbose=False)
+    layer = layer_class(**options)
+    assert layer.downsample_factor > 1
+    actual = layer(x, normalization_type=normalization_type)
+    reference = layer_class(earlydownsample=False, **options)
+    expected = reference(x, normalization_type=normalization_type)
+    frame = actual.shape[-1] // 2
+    # 220 Hz is 33 semitones above the default fmin of 32.7 Hz
+    assert torch.allclose(actual[0, 33, frame], expected[0, 33, frame], rtol=1e-2)
+    if basis_norm == 1 and normalization_type == "wrap":
+        # "wrap" returns the amplitude of the sinusoid
+        assert abs(float(actual[0, 33, frame]) - 1) < 1e-2
+
+
 if torch.cuda.is_available():
     x = torch.randn((4, 44100)).to(
         f"cuda:{gpu_idx}"

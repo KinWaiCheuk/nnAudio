@@ -302,6 +302,7 @@ class CQT2010(nn.Module):
         # basis_norm is for normalizing basis
         self.hop_length = hop_length
         self.pad_mode = pad_mode
+        self.basis_norm = basis_norm
         self.n_bins = n_bins
         self.output_format = output_format
         self.earlydownsample = (
@@ -528,12 +529,18 @@ class CQT2010(nn.Module):
 
         CQT = CQT[:, -self.n_bins :, :]  # Removing unwanted top bins
 
+        # The response of an Lp normalized kernel depends on its length
+        scale = 1.0
+        if self.basis_norm:
+            scale = self.downsample_factor ** (1 - 1 / self.basis_norm)
+
         if normalization_type == "librosa":
-            CQT *= torch.sqrt(self.lenghts.view(-1, 1, 1)) / self.n_fft
+            lenghts = self.lenghts * self.downsample_factor
+            CQT *= scale * torch.sqrt(lenghts.view(-1, 1, 1)) / self.n_fft
         elif normalization_type == "convolutional":
             pass
         elif normalization_type == "wrap":
-            CQT *= 2 / self.n_fft
+            CQT *= 2 * scale / self.n_fft
         else:
             raise ValueError(
                 "The normalization_type %r is not part of our current options."
@@ -979,6 +986,7 @@ class CQT2010v2(nn.Module):
         # basis_norm is for normalizing basis
         self.hop_length = hop_length
         self.pad_mode = pad_mode
+        self.basis_norm = basis_norm
         self.n_bins = n_bins
         self.earlydownsample = (
             earlydownsample  # We will activate early downsampling later if possible
@@ -1152,12 +1160,14 @@ class CQT2010v2(nn.Module):
         # print(CQT.shape)
         # print(self.lenghts.view(-1,1).shape)
 
-        # Normalizing the output with the downsampling factor, 2**(self.n_octaves-1) is make it
-        # same mag as 1992
-        CQT = CQT * self.downsample_factor
+        # The response of an Lp normalized kernel depends on its length.
+        # Compensate for early downsampling to get the same mag as 1992
+        if self.basis_norm:
+            CQT = CQT * self.downsample_factor ** (1 - 1 / self.basis_norm)
         # Normalize again to get same result as librosa
         if normalization_type == "librosa":
-            CQT = CQT * torch.sqrt(self.lenghts.view(-1, 1, 1))
+            lenghts = self.lenghts * self.downsample_factor
+            CQT = CQT * torch.sqrt(lenghts.view(-1, 1, 1))
         elif normalization_type == "convolutional":
             pass
         elif normalization_type == "wrap":
