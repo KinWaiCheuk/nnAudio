@@ -561,6 +561,7 @@ def get_cqt_complex2(
         CQT_real, CQT_imag = complex_mul(
             (cqt_kernels_real, cqt_kernels_imag), (fourier_real, fourier_imag)
         )
+        CQT_imag = -CQT_imag
 
     return torch.stack((CQT_real, CQT_imag), -1)
 

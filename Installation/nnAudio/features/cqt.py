@@ -246,8 +246,8 @@ class CQT1992(nn.Module):
             return CQT
 
         elif output_format == "Phase":
-            phase_real = torch.cos(torch.atan2(CQT_imag, CQT_real))
-            phase_imag = torch.sin(torch.atan2(CQT_imag, CQT_real))
+            phase_real = torch.cos(torch.atan2(CQT[:, :, :, 1], CQT[:, :, :, 0]))
+            phase_imag = torch.sin(torch.atan2(CQT[:, :, :, 1], CQT[:, :, :, 0]))
             return torch.stack((phase_real, phase_imag), -1)
 
     def extra_repr(self) -> str:
