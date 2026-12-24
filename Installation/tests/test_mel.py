@@ -50,6 +50,11 @@ def test_mfcc_without_dct_norm(device):
     assert np.allclose(X.cpu(), X_librosa, rtol=1e-3, atol=1e-1)
 
 
+def test_mfcc_unsupported_norm():
+    with pytest.raises(ValueError, match="norm"):
+        MFCC(sr=example_sr, norm="orhto")
+
+
 if torch.cuda.is_available():
     x = torch.randn((4,44100)).to(f'cuda:{gpu_idx}') # Create a batch of input for the following Data.Parallel test
     @pytest.mark.parametrize("device", [f'cuda:{gpu_idx}'])
