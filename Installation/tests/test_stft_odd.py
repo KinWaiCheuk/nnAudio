@@ -124,6 +124,27 @@ def test_trainable_window_recomputes_normalization(n_fft, win_length, device):
         optimizer.step()
 
 
+@pytest.mark.parametrize("standalone", [False, True])
+def test_fixed_window_reload_invalidates_normalization(standalone, device):
+    options = dict(n_fft=32, hop_length=8, verbose=False)
+    source = STFT(window="boxcar", iSTFT=True, **options).to(device)
+    x = torch.ones(1, 96, device=device)
+    spectrum = source(x, output_format="Complex")
+    if standalone:
+        model = iSTFT(**options).to(device)
+        state = iSTFT(window="boxcar", **options).state_dict()
+        inverse = model
+    else:
+        model = STFT(iSTFT=True, **options).to(device)
+        state = source.state_dict()
+        inverse = model.inverse
+
+    inverse(spectrum, onesided=True, refresh_win=False)  # Cache the Hann window.
+    model.load_state_dict(state)
+    restored = inverse(spectrum, onesided=True, refresh_win=False)
+    assert torch.allclose(restored, x, atol=1e-5)
+
+
 def test_fixed_window_reuses_normalization(device):
     inverse = iSTFT(n_fft=31, win_length=20, refresh_win=False, verbose=False).to(device)
     spectrum = torch.randn(1, 16, 10, 2, device=device)
