@@ -8,6 +8,29 @@ from nnAudio.features import CQT2010v2, VQT
 y, sr = librosa.load(librosa.ex("choice"), duration=5)
 
 
+def test_vqt_trainable_octave_kernels(device):
+    layer = VQT(sr=4096, fmin=192, n_bins=18, bins_per_octave=6, hop_length=15,
+                earlydownsample=False, trainable=True, verbose=False).to(device)
+    x = torch.randn(1, 513).to(device).requires_grad_()
+    layer(x).square().mean().backward()
+    assert torch.isfinite(x.grad).all() and x.grad.abs().max() > 0
+
+    # A differentiable waveform alone does not make the filters trainable.
+    params = dict(layer.named_parameters())
+    for octave in range(3):
+        for part in ("real", "imag"):
+            name = f"cqt_kernels_{part}_{octave}"
+            assert name in params, f"VQT(trainable=True) must register {name} as a parameter"
+            kernel = params[name]
+            assert kernel.requires_grad and kernel.grad is not None
+            assert kernel.grad.device == device
+            assert torch.isfinite(kernel.grad).all() and kernel.grad.abs().max() > 0
+    before = {name: p.detach().clone() for name, p in params.items()}
+    torch.optim.SGD(layer.parameters(), lr=1e-3).step()
+    for name, p in params.items():
+        assert not torch.equal(before[name], p)
+
+
 @pytest.mark.parametrize("output_format", ["Magnitude", "Complex", "Phase"])
 def test_vqt_gamma_zero(device, output_format):
     x = torch.tensor(y).unsqueeze(0).to(device)

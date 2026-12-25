@@ -10,6 +10,30 @@ from nnAudio.features import CQT1992, CQT1992v2, CQT2010, CQT2010v2, VQT
 dir_path = os.path.dirname(os.path.realpath(__file__))
 
 
+@pytest.mark.parametrize("cls", [CQT2010, CQT2010v2])
+def test_cqt2010_uneven_hop_gradients(device, cls):
+    # Three octaves must share the original frame grid even when the hop
+    # is not divisible by either downsampling factor.
+    options = dict(sr=4096, fmin=192, n_bins=18, bins_per_octave=6,
+                   earlydownsample=False, output_format="Complex", verbose=False)
+    x = torch.randn(1, 513).to(device).requires_grad_()
+    spectrum = cls(hop_length=15, **options).to(device)(x)
+    assert spectrum.shape == (1, 18, 1 + x.size(-1) // 15, 2)
+    assert spectrum.device == device and torch.isfinite(spectrum).all()
+
+    # Cropping each octave to 35 frames can still leave bins misaligned.
+    # Hops 15 and 4 sample the same centers every 60 samples.
+    ref = x.detach().clone().requires_grad_()
+    aligned = cls(hop_length=4, **options).to(device)(ref)[:, :, ::15]
+    common = spectrum[:, :, ::4]
+    assert torch.allclose(common, aligned, rtol=1e-4, atol=1e-5)
+    probe = torch.randn_like(common)
+    common.backward(probe)
+    aligned.backward(probe)
+    assert torch.isfinite(x.grad).all() and x.grad.abs().max() > 0
+    assert torch.allclose(x.grad, ref.grad, rtol=1e-4, atol=1e-5)
+
+
 @pytest.mark.parametrize("cls,fmin", [(CQT1992, 220), (CQT2010, 110)])
 def test_cqt_log_sweep(device, cls, fmin):
     sr, hop, bins = 44100, 512, 160

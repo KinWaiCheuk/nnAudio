@@ -34,7 +34,17 @@ python tests/gpu_report.py --require-cuda
 
 For a strict audit, run `pytest --require-cuda --runxfail -ra`. This treats known defects as failures. Ordinary runs use `xfail` only when they reproduce the specific [CQT sign error](https://github.com/KinWaiCheuk/nnAudio/pull/165) or the [CFP backward error](https://github.com/KinWaiCheuk/nnAudio/pull/160). Once the defect is fixed, its assertions run normally.
 
-Use `CUDA_VISIBLE_DEVICES` to limit the devices under test. With multiple GPUs, the parallel tests scatter batches across them and check the result on each possible output device. GitHub's existing build matrix runs on CPUs.
+Use `pytest --require-cuda -ra --durations=15` to see where the suite spends time. The CUDA tests check input and parameter gradients against finite differences, including second derivatives through frozen transforms. They also compare long waveforms with `torch.stft` and resume mixed-precision training from a checkpoint.
+
+Use `CUDA_VISIBLE_DEVICES` to limit the devices under test. Review the skips alongside the pass count.
+
+| Available hardware | Parallel training coverage |
+| --- | --- |
+| CPU with Gloo, including GitHub's CPU builds | Two DistributedDataParallel (DDP) processes check gradient averaging across uneven batches. |
+| One CUDA device with NCCL | Single-process DDP and the single-device DataParallel (DP) path. The two-GPU cases are skipped. |
+| Two or more CUDA devices | DP splits batches across GPUs. Two DDP processes use separate GPUs with NCCL. Both compare input and filter gradients, parameter updates and optimizer momentum with a single model trained on the full batch. |
+
+Any unexpected failure prevents the report script from issuing a passing comment. For example, the legacy CQT2010 uneven-hop and trainable VQT tests are blocking checks on both CPU and CUDA.
 
 ## Review GPU coverage
 
