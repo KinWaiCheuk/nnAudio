@@ -154,6 +154,17 @@ def test_vqt_load_keeps_kernels_without_early_downsampling():
     assert torch.equal(layer.cqt_kernels_real_0, state["cqt_kernels_real_0"])
 
 
+def test_vqt_load_plain_dict_of_legacy_layer():
+    # A dict without metadata counts as version 1, which downsampled early with hop 441
+    options = dict(hop_length=441, n_bins=36, verbose=False)
+    layer = VQT(**options)
+    expected = layer.cqt_kernels_real_0.clone()
+    state = dict(layer.state_dict())
+    state["cqt_kernels_real_0"] = state["cqt_kernels_real_0"] / 2
+    layer.load_state_dict(state)
+    assert torch.equal(layer.cqt_kernels_real_0, expected)
+
+
 @pytest.mark.parametrize("device", [*device_args])
 def test_vqt(device):
     # print('second test')
