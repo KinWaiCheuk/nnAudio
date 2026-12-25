@@ -38,12 +38,7 @@ def _cases():
         both = dict(trainable_CQT=True, trainable_STFT=True)
         yield name, CQT1992, cqt, both
         yield name, CQT1992v2, dict(cqt, verbose=False), dict(trainable=True)
-        # Legacy CQT2010 halves its hop at each octave. Keep its derivative
-        # checks independent of the uneven-hop frame alignment regression.
-        legacy = dict(cqt, earlydownsample=False, verbose=False)
-        if name == "uneven-hop":
-            legacy["hop_length"] = 16
-        yield "three-octaves" if name == "uneven-hop" else name, CQT2010, legacy, both
+        yield name, CQT2010, dict(cqt, earlydownsample=False, verbose=False), both
         yield name, CQT2010v2, dict(cqt, earlydownsample=False, verbose=False), dict(trainable=True)
 
 
@@ -104,7 +99,7 @@ def _frozen_cases():
         cases.append((name, VQT, dict(opts, sr=4096, bins_per_octave=6, gamma=15, verbose=False)))
     for name, cls, opts in cases:
         yield pytest.param(cls, opts, id=cls.__name__ + "-" + name)
-        if cls is STFT or name in ("uneven-hop", "three-octaves"):
+        if cls is STFT or name == "uneven-hop":
             yield pytest.param(cls, dict(opts, output_format="Phase"), id=cls.__name__ + "-phase-" + name)
 
 

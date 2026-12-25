@@ -114,6 +114,8 @@ TRAINABLE = [
     (MFCC, dict(SPECTRAL, n_mels=16, n_mfcc=9, trainable_mel=True), {"melspec_layer.mel_basis"}),
     (CQT1992, dict(OCTAVES, trainable_CQT=True), {"cqt_kernels_real", "cqt_kernels_imag"}),
     (CQT2010, dict(OCTAVES, trainable_STFT=True, verbose=False), {"wsin", "wcos"}),
+    (CQT2010, dict(OCTAVES, trainable_CQT=True, trainable_STFT=True, hop_length=31, verbose=False),
+     {"cqt_kernels_real", "cqt_kernels_imag", "wsin", "wcos"}),
     (CQT1992v2, dict(OCTAVES, trainable=True, verbose=False), {"cqt_kernels_real", "cqt_kernels_imag"}),
     (CQT2010v2, dict(OCTAVES, trainable=True, hop_length=31, verbose=False),
      {"cqt_kernels_real", "cqt_kernels_imag"}),
