@@ -119,6 +119,8 @@ TRAINABLE = [
     (CQT1992v2, dict(OCTAVES, trainable=True, verbose=False), {"cqt_kernels_real", "cqt_kernels_imag"}),
     (CQT2010v2, dict(OCTAVES, trainable=True, hop_length=31, verbose=False),
      {"cqt_kernels_real", "cqt_kernels_imag"}),
+    (VQT, dict(OCTAVES, trainable=True, hop_length=31, gamma=15, verbose=False),
+     {"cqt_kernels_real_0", "cqt_kernels_imag_0", "cqt_kernels_real_1", "cqt_kernels_imag_1"}),
 ]
 
 

@@ -46,7 +46,7 @@ Use `CUDA_VISIBLE_DEVICES` to limit the devices under test. Review the skips alo
 | One CUDA device with NCCL | Single-process DDP and the single-device DataParallel (DP) path. The two-GPU cases are skipped. |
 | Two or more CUDA devices | DP splits batches across GPUs. Two DDP processes use separate GPUs with NCCL. Both compare input and filter gradients, parameter updates and optimizer momentum with a single model trained on the full batch. |
 
-Any unexpected failure is recorded in the report and keeps the `gpu-report` check red. For example, the legacy CQT2010 uneven-hop and trainable VQT tests are blocking checks on both CPU and CUDA.
+Any unexpected failure is recorded in the report and keeps the `gpu-report` check red.
 
 ## Review GPU coverage
 
