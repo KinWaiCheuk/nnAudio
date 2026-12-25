@@ -2,6 +2,7 @@
 
 python tests/gpu_report.py             Run the tests and print a hidden PR comment.
 python tests/gpu_report.py --require-cuda  Require a full run with CUDA tests.
+Add --comment-file PATH to save the exact hidden comment for pasting into the PR.
 python tests/gpu_report.py URL BRANCH  The same for a branch on GitHub. Use this on a
                                        borrowed GPU, such as `colab run --gpu T4`.
 python tests/gpu_report.py --check     Summarize the PR's GPU status in GitHub Actions.
@@ -10,9 +11,14 @@ python tests/gpu_report.py --list      Show GPU status for open nnAudio PRs.
 import hashlib
 import json
 import os
+import platform
 import re
 import subprocess
 import sys
+import time
+import zlib
+from datetime import datetime, timezone
+from pathlib import Path
 
 TESTED_CODE = ("Installation/nnAudio", "Installation/tests")
 NOT_TESTED = "<!-- nnAudio: gpu-not-tested -->"
@@ -36,7 +42,7 @@ def code_id(commit, cwd=None):
 
 
 def run(require_cuda=False):
-    import pytest
+    import gpu_details
     import torch
 
     cuda = torch.cuda.is_available()
@@ -45,11 +51,60 @@ def run(require_cuda=False):
     if cuda and git("status", "--porcelain", "--", *[":/" + path for path in TESTED_CODE]):
         sys.exit("Commit your changes first, so that the report matches the code you push.")
 
+    results, data = run_suite(require_cuda, cuda)
+    if not cuda:
+        return NOT_TESTED
+    if not results.cuda["passed"]:
+        sys.exit("CUDA was available but no GPU tests passed.")
+
+    devices = [torch.cuda.get_device_name(i) for i in range(torch.cuda.device_count())]
+    details = gpu_details.encode(data)
+    counts = [results.cuda[k] for k in gpu_details.OUTCOMES]
+    gpu_details.decode(details, devices, counts)
+    report = "{} | torch {} | {} GPU tests passed, {} skipped, {} xfailed | code {} | details {}".format(
+        ", ".join(devices), torch.__version__, *counts, code_id("HEAD"), details)
+    if len(report) > 64000:
+        sys.exit("GPU report is too long to fit in a PR description.")
+    return "<!-- GPU report: {} | check {} -->".format(report, digest(report))
+
+
+def run_suite(require_cuda, cuda):
+    """Collect the detailed results in the same pytest invocation as the totals."""
+    import pytest
+
     class Results:
-        deselected = 0
+        def __init__(self):
+            self.deselected = 0
+            self.cases = {}
 
         def pytest_deselected(self, items):
             self.deselected += len(items)
+
+        @pytest.hookimpl(hookwrapper=True, tryfirst=True)
+        def pytest_runtest_makereport(self, item, call):
+            result = (yield).get_result()
+            if not cuda:
+                return
+            # Store only relative test IDs and outcomes. Never copy logs, tracebacks
+            # or the machine's absolute paths into a public PR.
+            device = item.callspec.params["device"]
+            if item.nodeid not in self.cases:
+                module = os.path.relpath(str(item.fspath), tests_folder()).replace(os.sep, "/")
+                name = item.nodeid.split("::", 1)[1]
+                name = name.replace("[{}]".format(device), "").replace("[{}-".format(device), "[")
+                index = 0 if device.type == "cpu" else device.index + 1
+                self.cases[item.nodeid] = [module, name, index, None, 0, ""]
+            case = self.cases[item.nodeid]
+            case[4] += result.duration
+            if result.skipped:
+                if hasattr(result, "wasxfail"):
+                    case[3], case[5] = "xfailed", str(result.wasxfail)
+                else:
+                    case[3] = "skipped"
+                    if isinstance(result.longrepr, tuple):
+                        case[5] = str(result.longrepr[2])
+            elif result.when == "call":
+                case[3] = result.outcome
 
         def pytest_sessionfinish(self, session):
             self.cuda = session.config.nnaudio_cuda
@@ -59,22 +114,20 @@ def run(require_cuda=False):
     args = ["tests", "-ra"]
     if require_cuda:
         args.append("--require-cuda")
+    started = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+    start = time.monotonic()
     if pytest.main(args, plugins=[results]) != 0:
         sys.exit("Not every test passed, so there is no GPU report.")
     if results.deselected:
         sys.exit("A filtered test run cannot produce a full GPU report.")
-    if not cuda:
-        print(NOT_TESTED)
-        return
-    if not results.cuda["passed"]:
-        sys.exit("CUDA was available but no GPU tests passed.")
-
-    devices = ", ".join(torch.cuda.get_device_name(i) for i in range(torch.cuda.device_count()))
-    report = "{} | torch {} | {} GPU tests passed, {} skipped, {} xfailed | code {}".format(
-        devices, torch.__version__, results.cuda["passed"], results.cuda["skipped"],
-        results.cuda["xfailed"], code_id("HEAD")
-    )
-    print("<!-- GPU report: {} | check {} -->".format(report, digest(report)))
+    cases = list(results.cases.values())
+    for case in cases:
+        case[4] = round(case[4] * 1000)
+    return results, {
+        "python": platform.python_version(), "pytest": pytest.__version__,
+        "strict": require_cuda, "started": started,
+        "elapsed": round((time.monotonic() - start) * 1000), "cases": cases,
+    }
 
 
 def run_branch(url, branch):
@@ -90,47 +143,77 @@ def run_branch(url, branch):
     sys.exit(tests.wait())
 
 
-def report_status(pr, cwd=None):
+REPORT = re.compile(
+    r"(?P<report>(?P<devices>[^|]+) \| torch (?P<torch>(?P<version>\d+\.\d+)[\w.+-]*)"
+    r" \| (?P<totals>(?P<passed>[1-9]\d*) GPU tests passed"
+    r"(?:, (?P<skipped>\d+) skipped, (?P<xfail>\d+) xfailed)?)"
+    r" \| code (?P<code>[0-9a-f]{12})(?: \| details (?P<details>[A-Za-z0-9+/=]+))?)"
+    r" \| check (?P<check>[0-9a-f]{12})"
+)
+
+
+def inspect_reports(pr, cwd=None):
+    import gpu_details
+
     head = pr["head"]["sha"]
     base = pr["base"]["sha"]
     code = code_id(head, cwd)
     merge_base = git("merge-base", base, head, cwd=cwd).strip()
     if code == code_id(merge_base, cwd):
-        return "Not applicable"
+        return "Not applicable", []
 
     body = " ".join((pr["body"] or "").split())
     reports = body.split("GPU report: ")[1:]
     if not reports:
-        return "GPU not tested" if NOT_TESTED in body else "No GPU report"
+        return ("GPU not tested" if NOT_TESTED in body else "No GPU report"), []
     status = "Invalid GPU report"
     versions = set()
+    current = []
     for text in reports:
-        match = re.match(
-            r"(?P<report>[^|]+ \| torch (?P<version>\d+\.\d+)\S* \| [1-9]\d* GPU tests passed"
-            r"(?:, \d+ skipped, (?P<xfail>\d+) xfailed)? \| code (?P<code>[0-9a-f]{12}))"
-            r" \| check (?P<check>[0-9a-f]{12})\b", text
-        )
-        if match and digest(match["report"]) == match["check"]:
-            if match["code"] == code:
-                version = match["version"]
-                if match["xfail"] not in (None, "0"):
-                    version += " ({} xfailed)".format(match["xfail"])
-                versions.add(version)
+        match = REPORT.fullmatch(text.partition("-->")[0].strip())
+        if not match or digest(match["report"]) != match["check"]:
+            continue
+        if match["code"] != code:
             status = "Outdated GPU report"
+            continue
+        devices = match["devices"].split(", ")
+        details = None
+        if match["details"]:
+            try:
+                counts = [int(match[k] or 0) for k in ("passed", "skipped", "xfail")]
+                details = gpu_details.decode(match["details"], devices, counts)
+            except (ValueError, zlib.error, RecursionError):
+                continue
+        current.append(dict(devices=devices, torch=match["torch"], totals=match["totals"], details=details))
+        version = match["version"]
+        if match["xfail"] not in (None, "0"):
+            version += " ({} xfailed)".format(match["xfail"])
+        versions.add(version)
     if versions:
-        return "GPU on torch " + ", ".join(sorted(versions))
-    return status
+        status = "GPU on torch " + ", ".join(sorted(versions))
+    return status, current
+
+
+def report_status(pr, cwd=None):
+    return inspect_reports(pr, cwd)[0]
 
 
 def check():
+    import gpu_details
+
     with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as event:
         pr = json.load(event)["pull_request"]
-    status = report_status(pr)
+    status, reports = inspect_reports(pr)
     print(status)
+    markdown = gpu_details.markdown(pr, reports) if reports else status
+    if reports and "GPU_REPORT_FILE" in os.environ:
+        Path(os.environ["GPU_REPORT_FILE"]).write_text(markdown, encoding="utf-8")
     if "GITHUB_STEP_SUMMARY" in os.environ:
+        if len(markdown.encode()) > 1024 * 1024 - 1:
+            markdown = status + "\n\nDownload the full Markdown report from the run's artifacts."
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
-            print(status, file=summary)
-    if status != "Not applicable" and not status.startswith("GPU on torch "):
+            print(markdown, file=summary)
+    if status != "Not applicable" and not reports:
         sys.exit(1)
 
 
@@ -163,11 +246,19 @@ def list_prs():
 if __name__ == "__main__":
     if sys.argv[1:] == ["--check"]:
         check()
-    elif sys.argv[1:] == ["--require-cuda"]:
-        run(require_cuda=True)
     elif sys.argv[1:] == ["--list"]:
         list_prs()
-    elif len(sys.argv) == 3:
+    elif len(sys.argv) == 3 and not sys.argv[1].startswith("-"):
         run_branch(*sys.argv[1:])
     else:
-        run()
+        import argparse
+
+        parser = argparse.ArgumentParser(description=__doc__)
+        parser.add_argument("--require-cuda", action="store_true")
+        parser.add_argument("--comment-file", type=Path, help="Save the PR comment to this file")
+        options = parser.parse_args()
+        output = options.comment_file.absolute() if options.comment_file else None
+        comment = run(options.require_cuda)
+        if output:
+            output.write_text(comment + "\n", encoding="utf-8")
+        print(comment)

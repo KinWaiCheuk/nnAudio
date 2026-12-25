@@ -4,16 +4,18 @@
 
 Run `pytest -ra` from `Installation`. Pytest runs shared cases on the CPU and each visible CUDA device. It lists CUDA-only cases as skipped when no GPU is visible. Install `librosa` and `pytest` alongside nnAudio's dependencies if needed.
 
-For CPU-only runs, leave the PR template's hidden `<!-- nnAudio: gpu-not-tested -->` comment in place. You can open the PR as usual.
+For CPU-only runs, leave the PR template's hidden `<!-- nnAudio: gpu-not-tested -->` comment in place. You can open the PR as usual. For changes under `Installation/nnAudio` or `Installation/tests`, the `gpu-report` check stays red until the PR includes a current GPU report.
 
 If you have CUDA, commit your changes and use the report script to run the suite.
 
 ```
 cd Installation
-python tests/gpu_report.py
+python tests/gpu_report.py --comment-file /tmp/nnAudio-gpu.txt
 ```
 
-Replace the template comment with the line the script prints. You can include one generated comment per PyTorch version for the same code. Refresh reports when files under `Installation/nnAudio` or `Installation/tests` change. Changes outside those directories need no report.
+After a successful run, replace the template comment in the PR description with the entire contents of `/tmp/nnAudio-gpu.txt`. The script also prints the same comment. Keep the full line intact, including the compressed test data. You can include one generated comment per PyTorch version for the same code. Refresh reports when files under `Installation/nnAudio` or `Installation/tests` change. Changes outside those directories need no report.
+
+The comment is hidden in the rendered description but readable by anyone who can view the PR. It includes device names, software versions, test IDs, timings, outcomes and skip or expected-failure reasons. Keep sensitive information out of test parameters and reasons.
 
 ## Evaluate GPU compatibility
 
@@ -36,9 +38,11 @@ Use `CUDA_VISIBLE_DEVICES` to limit the devices under test. With multiple GPUs, 
 
 ## Review GPU coverage
 
-Run `python Installation/tests/gpu_report.py --list` from the repository root to see open PRs targeting `KinWaiCheuk/nnAudio`'s `master` branch. The command uses public GitHub data and a temporary Git repository. Each PR's **GPU report summary** workflow shows the same status.
+Run `python Installation/tests/gpu_report.py --list` from the repository root to see open PRs targeting `KinWaiCheuk/nnAudio`'s `master` branch. The command uses public GitHub data and a temporary Git repository.
 
-The summary distinguishes a matching report from an explicit CPU-only run, a missing report and a stale one. GitHub checks whether the reported code matches the PR. It does not run GPU tests or block a merge over missing coverage.
+For details, open the PR's **Checks** tab, select **gpu-report** and follow the link to the **GPU report summary** run. On the run's **Summary** page, review the device totals and expected failures, then expand a test file to compare CPU and GPU results and timings. Under **Artifacts**, download `GPU-report-<PR number>.md`. Older comments with only aggregate counts show those totals until the suite is run again.
+
+Editing the PR description refreshes the check. GitHub validates the contributor's report against the PR's library and test files. The GPU tests run on the contributor's machine. The check fails for missing, untested, invalid or stale reports when coverage applies. To block merges on failure, include `gpu-report` in the required status checks for `master`.
 
 ## Write tests that run on a GPU
 

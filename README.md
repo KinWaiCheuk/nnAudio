@@ -90,7 +90,7 @@ nnAudio is a fast-growing package. With the increasing number of feature request
 1. Invertible Constant Q Transform (CQT)
 
 
-Run `pytest` from `Installation` to test your changes. CPU-only contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to include an optional GPU test report.
+Run `pytest` from `Installation` to test your changes. CPU-only contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to submit a GPU report and review the results in GitHub Actions.
 
 Alternatively, you may also contribute by:
    1. Making a better demonstration code or tutorial
