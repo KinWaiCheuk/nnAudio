@@ -488,13 +488,15 @@ def get_window_dispatch(window, N, fftbins=True):
             sigma = np.floor(-N / 2 / np.sqrt(-2 * np.log(10 ** (-window[1] / 20))))
             return get_window(("gaussian", sigma), N, fftbins=fftbins)
         else:
-            Warning("Tuple windows may have undesired behaviour regarding Q factor")
+            warnings.warn("Tuple windows may have undesired behaviour regarding Q factor")
+            return get_window(window, N, fftbins=fftbins)
     elif isinstance(window, float):
-        Warning(
+        warnings.warn(
             "You are using Kaiser window with beta factor "
             + str(window)
             + ". Correct behaviour not checked."
         )
+        return get_window(window, N, fftbins=fftbins)
     else:
         raise Exception(
             "The function get_window from scipy only supports strings, tuples and floats."
