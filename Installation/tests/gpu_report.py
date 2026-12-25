@@ -1,6 +1,7 @@
 """Record GPU test coverage in a pull request description.
 
 python tests/gpu_report.py             Run the tests and print a hidden PR comment.
+                                       Failed tests are reported too, with exit code 1.
 python tests/gpu_report.py --require-cuda  Require a full run with CUDA tests.
 Add --comment-file PATH to save the exact hidden comment for pasting into the PR.
 python tests/gpu_report.py URL BRANCH  The same for a branch on GitHub. Use this on a
@@ -17,6 +18,7 @@ import subprocess
 import sys
 import time
 import zlib
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -42,6 +44,7 @@ def code_id(commit, cwd=None):
 
 
 def run(require_cuda=False):
+    """Return the PR comment and the failed cases, which the comment includes."""
     import gpu_details
     import torch
 
@@ -53,19 +56,21 @@ def run(require_cuda=False):
 
     results, data = run_suite(require_cuda, cuda)
     if not cuda:
-        return NOT_TESTED
-    if not results.cuda["passed"]:
-        sys.exit("CUDA was available but no GPU tests passed.")
+        return NOT_TESTED, []
+    totals = Counter(case[3] for case in data["cases"] if case[2])
+    if not totals["passed"] and not totals["failed"]:
+        sys.exit("CUDA was available but no GPU tests ran.")
 
     devices = [torch.cuda.get_device_name(i) for i in range(torch.cuda.device_count())]
     details = gpu_details.encode(data)
-    counts = [results.cuda[k] for k in gpu_details.OUTCOMES]
+    counts = [totals[k] for k in gpu_details.OUTCOMES]
     gpu_details.decode(details, devices, counts)
-    report = "{} | torch {} | {} GPU tests passed, {} skipped, {} xfailed | code {} | details {}".format(
+    report = "{} | torch {} | {} GPU tests passed, {} skipped, {} xfailed, {} failed | code {} | details {}".format(
         ", ".join(devices), torch.__version__, *counts, code_id("HEAD"), details)
     if len(report) > 64000:
         sys.exit("GPU report is too long to fit in a PR description.")
-    return "<!-- GPU report: {} | check {} -->".format(report, digest(report))
+    comment = "<!-- GPU report: {} | check {} -->".format(report, digest(report))
+    return comment, gpu_details.failures(data)
 
 
 def run_suite(require_cuda, cuda):
@@ -75,7 +80,12 @@ def run_suite(require_cuda, cuda):
     class Results:
         def __init__(self):
             self.deselected = 0
+            self.collected = 0
+            self.collection_failed = False
             self.cases = {}
+
+        def pytest_collectreport(self, report):
+            self.collection_failed |= report.failed
 
         def pytest_deselected(self, items):
             self.deselected += len(items)
@@ -96,7 +106,12 @@ def run_suite(require_cuda, cuda):
                 self.cases[item.nodeid] = [module, name, index, None, 0, ""]
             case = self.cases[item.nodeid]
             case[4] += result.duration
-            if result.skipped:
+            if result.failed:
+                # A failed setup or teardown counts too. Keep the first error type,
+                # but not its message, which can contain local paths.
+                if case[3] != "failed":
+                    case[3], case[5] = "failed", call.excinfo.typename if call.excinfo else ""
+            elif result.skipped:
                 if hasattr(result, "wasxfail"):
                     case[3], case[5] = "xfailed", str(result.wasxfail)
                 else:
@@ -107,7 +122,7 @@ def run_suite(require_cuda, cuda):
                 case[3] = result.outcome
 
         def pytest_sessionfinish(self, session):
-            self.cuda = session.config.nnaudio_cuda
+            self.collected = session.testscollected
 
     results = Results()
     os.chdir(os.path.dirname(tests_folder()))  # the tests import nnAudio from this folder
@@ -116,11 +131,21 @@ def run_suite(require_cuda, cuda):
         args.append("--require-cuda")
     started = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
     start = time.monotonic()
-    if pytest.main(args, plugins=[results]) != 0:
-        sys.exit("Not every test passed, so there is no GPU report.")
+    status = pytest.main(args, plugins=[results])
+    # Exit code 1 means that tests failed. Higher codes mean that pytest didn't finish.
+    if status not in (0, 1) or results.collection_failed:
+        sys.exit("The test run didn't finish, so there is no GPU report. Fix the error above and rerun.")
     if results.deselected:
         sys.exit("A filtered test run cannot produce a full GPU report.")
+    if not cuda:
+        if status:
+            sys.exit("Tests failed on the CPU. There is no GPU report because CUDA isn't available.")
+        return results, None
     cases = list(results.cases.values())
+    if len(cases) != results.collected or not all(case[3] for case in cases):
+        sys.exit("The run stopped before every test finished, so there is no GPU report.")
+    if status and not any(case[3] == "failed" for case in cases):
+        sys.exit("Pytest reported an error outside the tests, so there is no GPU report.")
     for case in cases:
         case[4] = round(case[4] * 1000)
     return results, {
@@ -145,8 +170,8 @@ def run_branch(url, branch):
 
 REPORT = re.compile(
     r"(?P<report>(?P<devices>[^|]+) \| torch (?P<torch>(?P<version>\d+\.\d+)[\w.+-]*)"
-    r" \| (?P<totals>(?P<passed>[1-9]\d*) GPU tests passed"
-    r"(?:, (?P<skipped>\d+) skipped, (?P<xfail>\d+) xfailed)?)"
+    r" \| (?P<totals>(?P<passed>\d+) GPU tests passed"
+    r"(?:, (?P<skipped>\d+) skipped, (?P<xfail>\d+) xfailed(?:, (?P<failed>\d+) failed)?)?)"
     r" \| code (?P<code>[0-9a-f]{12})(?: \| details (?P<details>[A-Za-z0-9+/=]+))?)"
     r" \| check (?P<check>[0-9a-f]{12})"
 )
@@ -168,6 +193,7 @@ def inspect_reports(pr, cwd=None):
         return ("GPU not tested" if NOT_TESTED in body else "No GPU report"), []
     status = "Invalid GPU report"
     versions = set()
+    failed = []
     current = []
     for text in reports:
         match = REPORT.fullmatch(text.partition("-->")[0].strip())
@@ -180,16 +206,27 @@ def inspect_reports(pr, cwd=None):
         details = None
         if match["details"]:
             try:
-                counts = [int(match[k] or 0) for k in ("passed", "skipped", "xfail")]
+                counts = [int(match[k] or 0) for k in ("passed", "skipped", "xfail", "failed")]
                 details = gpu_details.decode(match["details"], devices, counts)
             except (ValueError, zlib.error, RecursionError):
                 continue
+        elif int(match["passed"]) == 0 or match["failed"]:
+            continue  # Only older reports, which required a passing run, lack details.
         current.append(dict(devices=devices, torch=match["torch"], totals=match["totals"], details=details))
         version = match["version"]
+        cases = gpu_details.failures(details) if details else []
+        if cases:
+            counts = Counter(case[2] for case in cases)
+            failed.append("torch {}: {}".format(version, ", ".join(
+                "{} on {}".format(counts[i], "cuda:{}".format(i - 1) if i else "cpu") for i in sorted(counts))))
+            continue
         if match["xfail"] not in (None, "0"):
             version += " ({} xfailed)".format(match["xfail"])
         versions.add(version)
-    if versions:
+    if failed:
+        # A pass on one PyTorch version must not hide a failure on another.
+        status = "Tests failed on " + "; ".join(failed)
+    elif versions:
         status = "GPU on torch " + ", ".join(sorted(versions))
     return status, current
 
@@ -218,6 +255,8 @@ To fix it, check out commit {} on a machine with a CUDA GPU and run:
     cd Installation
     {}
 
+If tests fail, the report is still saved. Paste it so that reviewers can see the failures.
+
 Then edit the PR description. Replace any old GPU report or gpu-not-tested comment
 with the contents of /tmp/nnAudio-gpu.txt.
 
@@ -226,16 +265,33 @@ read the old description again.""".format(REASONS[status], commit[:7], command)
     return summary, steps
 
 
+def explain_failures(cases):
+    """List failed cases. The names come from the PR, so code() keeps each on one line."""
+    import gpu_details
+
+    names = list(dict.fromkeys(gpu_details.code(case[0] + "::" + case[1]) for case in cases))
+    if len(names) > 20:
+        names[20:] = ["and {} more in the full report".format(len(names) - 20)]
+    summary = "Fix these tests, then update the GPU report: " + ", ".join(names)
+    return summary.replace("%", "%25"), "Failed tests:\n" + "\n".join("  " + name for name in names)
+
+
 def check():
     import gpu_details
 
     with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as event:
         pr = json.load(event)["pull_request"]
     status, reports = inspect_reports(pr)
-    failed = status != "Not applicable" and not reports
+    missing = status != "Not applicable" and not reports
+    failures = [case for report in reports if report["details"]
+                for case in gpu_details.failures(report["details"])]
     print(status)
     markdown = gpu_details.markdown(pr, reports) if reports else status
-    if failed:
+    if failures:
+        summary, names = explain_failures(failures)
+        print(names)
+        print("::error title=GPU report has failed tests::{}".format(summary))
+    if missing:
         summary, steps = how_to_fix(status, pr["head"]["sha"])
         print(steps)
         print("::error title={}::{}".format(status, summary))
@@ -247,7 +303,7 @@ def check():
             markdown = status + "\n\nDownload the full Markdown report from the run's artifacts."
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
             print(markdown, file=summary)
-    if failed:
+    if missing or failures:
         sys.exit(1)
 
 
@@ -292,7 +348,12 @@ if __name__ == "__main__":
         parser.add_argument("--comment-file", type=Path, help="Save the PR comment to this file")
         options = parser.parse_args()
         output = options.comment_file.absolute() if options.comment_file else None
-        comment = run(options.require_cuda)
+        comment, failures = run(options.require_cuda)
         if output:
             output.write_text(comment + "\n", encoding="utf-8")
         print(comment)
+        if failures:
+            print("\n{} test cases failed. The report {} includes them. Paste it into the PR description "
+                  "so that reviewers can see the failures.".format(
+                      len(failures), "in {}".format(output) if output else "above"))
+            sys.exit(1)

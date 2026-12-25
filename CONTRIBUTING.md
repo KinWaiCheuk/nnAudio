@@ -4,7 +4,7 @@
 
 Run `pytest -ra` from `Installation`. Pytest runs shared cases on the CPU and each visible CUDA device. It lists CUDA-only cases as skipped when no GPU is visible. Install `librosa` and `pytest` alongside nnAudio's dependencies if needed.
 
-For CPU-only runs, leave the PR template's hidden `<!-- nnAudio: gpu-not-tested -->` comment in place. You can open the PR as usual. For changes under `Installation/nnAudio` or `Installation/tests`, the `gpu-report` check stays red until the PR includes a current GPU report.
+For CPU-only runs, leave the PR template's hidden `<!-- nnAudio: gpu-not-tested -->` comment in place. You can open the PR as usual. For changes under `Installation/nnAudio` or `Installation/tests`, the `gpu-report` check stays red until the PR includes a current GPU report without failed tests.
 
 If you have CUDA, commit your changes and use the report script to run the suite.
 
@@ -13,9 +13,11 @@ cd Installation
 python tests/gpu_report.py --comment-file /tmp/nnAudio-gpu.txt
 ```
 
-After a successful run, replace the template comment in the PR description with the entire contents of `/tmp/nnAudio-gpu.txt`. The script also prints the same comment. Keep the full line intact, including the compressed test data. You can include one generated comment per PyTorch version for the same code. Refresh reports when files under `Installation/nnAudio` or `Installation/tests` change. Changes outside those directories need no report.
+The script saves a report even if tests fail, then exits with an error. Include that report too, so that reviewers can see what failed. Its test names and error types are public, but error messages and tracebacks are left out. An interrupted, filtered or broken run produces no report.
 
-The comment is hidden in the rendered description but readable by anyone who can view the PR. It includes device names, software versions, test IDs, timings, outcomes and skip or expected-failure reasons. Keep sensitive information out of test parameters and reasons.
+After the run, replace the template comment in the PR description with the entire contents of `/tmp/nnAudio-gpu.txt`. The script also prints the same comment. Keep the full line intact, including the compressed test data. You can include one generated comment per PyTorch version for the same code. Refresh reports when files under `Installation/nnAudio` or `Installation/tests` change. Changes outside those directories need no report.
+
+The comment is hidden in the rendered description but readable by anyone who can view the PR. It includes device names, software versions, test IDs, timings, outcomes, error types and skip or expected-failure reasons. Keep sensitive information out of test parameters and reasons.
 
 ## Evaluate GPU compatibility
 
@@ -44,15 +46,15 @@ Use `CUDA_VISIBLE_DEVICES` to limit the devices under test. Review the skips alo
 | One CUDA device with NCCL | Single-process DDP and the single-device DataParallel (DP) path. The two-GPU cases are skipped. |
 | Two or more CUDA devices | DP splits batches across GPUs. Two DDP processes use separate GPUs with NCCL. Both compare input and filter gradients, parameter updates and optimizer momentum with a single model trained on the full batch. |
 
-Any unexpected failure prevents the report script from issuing a passing comment. For example, the legacy CQT2010 uneven-hop and trainable VQT tests are blocking checks on both CPU and CUDA.
+Any unexpected failure is recorded in the report and keeps the `gpu-report` check red. For example, the legacy CQT2010 uneven-hop and trainable VQT tests are blocking checks on both CPU and CUDA.
 
 ## Review GPU coverage
 
 Run `python Installation/tests/gpu_report.py --list` from the repository root to see open PRs targeting `KinWaiCheuk/nnAudio`'s `master` branch. The command uses public GitHub data and a temporary Git repository.
 
-For details, open the PR's **Checks** tab, select **gpu-report** and follow the link to the **GPU report summary** run. On the run's **Summary** page, review the device totals and expected failures, then expand a test file to compare CPU and GPU results and timings. Under **Artifacts**, download `GPU-report-<PR number>.md`. Older comments with only aggregate counts show those totals until the suite is run again.
+For details, open the PR's **Checks** tab, select **gpu-report** and follow the link to the **GPU report summary** run. On the run's **Summary** page, review the device totals, failed tests and expected failures, then expand a test file to compare CPU and GPU results and timings. Under **Artifacts**, download `GPU-report-<PR number>.md`. Older comments with only aggregate counts show those totals until the suite is run again.
 
-Editing the PR description refreshes the check. GitHub validates the contributor's report against the PR's library and test files. The GPU tests run on the contributor's machine. The check fails for missing, untested, invalid or stale reports when coverage applies. To block merges on failure, include `gpu-report` in the required status checks for `master`.
+Editing the PR description refreshes the check. GitHub validates the contributor's report against the PR's library and test files. The GPU tests run on the contributor's machine. When coverage applies, the check fails for missing, untested, invalid or stale reports, and for any current report with failed tests. A pass on one PyTorch version doesn't hide a failure on another. To block merges on failure, include `gpu-report` in the required status checks for `master`.
 
 ## Write tests that run on a GPU
 

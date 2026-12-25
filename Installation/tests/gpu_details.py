@@ -13,7 +13,7 @@ from urllib.parse import quote
 
 
 MAX_BYTES = 512 * 1024
-OUTCOMES = ("passed", "skipped", "xfailed")
+OUTCOMES = ("passed", "skipped", "xfailed", "failed")
 REPO = "https://github.com/KinWaiCheuk/nnAudio"
 
 
@@ -59,9 +59,13 @@ def decode(encoded, devices, counts):
         seen.add(key)
         if device:
             totals[outcome] += 1
-    if [totals[k] for k in OUTCOMES] != counts or not totals["passed"]:
+    if [totals[k] for k in OUTCOMES] != counts or not totals["passed"] + totals["failed"]:
         raise ValueError("GPU totals do not match the test cases")
     return data
+
+
+def failures(data):
+    return [case for case in data["cases"] if case[3] == "failed"]
 
 
 def valid_ms(value):
@@ -78,7 +82,7 @@ def result_cell(result):
     if result is None:
         return "—"
     outcome, ms = result
-    label = {"passed": "Passed", "skipped": "Skipped", "xfailed": "**XFAIL**"}[outcome]
+    label = {"passed": "Passed", "skipped": "Skipped", "xfailed": "**XFAIL**", "failed": "**FAILED**"}[outcome]
     return "{} · {}".format(label, "{} ms".format(ms) if ms else "&lt;1 ms")
 
 
@@ -122,12 +126,20 @@ def render_run(report, source):
     ]
     table = [(code(labels[i]) + (" " + code(devices[i - 1]) if i else ""), counts[i]) for i in indices]
     for label, row in table + [("**Total**", sum(counts.values(), Counter()))]:
-        # The reporter emits a comment only after a successful full pytest run.
-        lines.append("| {} | {} | 0 | {} | {} | {} |".format(
-            label, row["passed"], row["skipped"], row["xfailed"], sum(row.values())))
+        lines.append("| {} | {} | {} | {} | {} | {} |".format(
+            label, row["passed"], row["failed"], row["skipped"], row["xfailed"], sum(row.values())))
     lines.append("")
     if len(devices) == 1:
         lines += ["This run used one GPU. It did not exercise distribution across multiple GPUs.", ""]
+
+    failed = {key: targets for key, targets in exceptions.items() if key[2] == "failed"}
+    if failed:
+        lines += ["### Failed tests", "", "| Case | Devices | Error |", "| --- | --- | --- |"]
+        for (module, name, outcome, reason), targets in failed.items():
+            del exceptions[module, name, outcome, reason]
+            lines.append("| {} | {} | {} |".format(
+                code(module + "::" + name), ", ".join(code(labels[i]) for i in targets), reason_cell(reason)))
+        lines.append("")
 
     if exceptions:
         lines += ["### Expected failures and skips", "",

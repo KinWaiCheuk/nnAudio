@@ -26,11 +26,14 @@ jobs:
           if [ ! -f Installation/tests/gpu_report.py ]; then
             git checkout --quiet FETCH_HEAD -- Installation/tests/gpu_report.py Installation/tests/gpu_details.py
           fi
-          python3 Installation/tests/gpu_report.py --check
+          python3 Installation/tests/gpu_report.py --check || status=$?
           if [ -f "$GPU_REPORT_FILE" ]; then
             echo "::notice title=GPU test results::View the device tables and individual cases at $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           fi
+          exit "${status:-0}"
       - name: Upload GPU test results
+        # A report with failed tests fails the check, but reviewers still need it
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           path: ${{ runner.temp }}/GPU-report-${{ github.event.number }}.md
