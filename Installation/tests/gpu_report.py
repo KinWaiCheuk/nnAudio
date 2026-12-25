@@ -1,5 +1,8 @@
 """Record GPU test coverage in a pull request description.
 
+python tests/gpu_report.py --pr        Run the tests, push your branch and open the PR with the
+                                       report in its description. If the PR is already open,
+                                       update it. Needs GitHub's gh tool, logged in.
 python tests/gpu_report.py             Run the tests and print a hidden PR comment.
                                        Failed tests are reported too, with exit code 1.
 python tests/gpu_report.py --require-cuda  Require a full run with CUDA tests.
@@ -21,9 +24,12 @@ import zlib
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote
 
 TESTED_CODE = ("Installation/nnAudio", "Installation/tests")
 NOT_TESTED = "<!-- nnAudio: gpu-not-tested -->"
+POSTED = "<!-- nnAudio: posted by gpu_report.py --pr{} -->"
+REPO = "KinWaiCheuk/nnAudio"
 
 
 def tests_folder():
@@ -31,7 +37,8 @@ def tests_folder():
 
 
 def git(*args, cwd=None):
-    return subprocess.check_output(("git",) + args, cwd=cwd or tests_folder(), universal_newlines=True)
+    return subprocess.check_output(
+        ("git",) + args, cwd=cwd or tests_folder(), universal_newlines=True, errors="replace")
 
 
 def digest(text):
@@ -50,13 +57,16 @@ def run(require_cuda=False):
 
     cuda = torch.cuda.is_available()
     if require_cuda and not cuda:
-        sys.exit("--require-cuda needs a CUDA-enabled PyTorch build and a visible GPU.")
+        sys.exit("A GPU report needs a CUDA-enabled PyTorch build and a visible GPU.")
     if cuda and git("status", "--porcelain", "--", *[":/" + path for path in TESTED_CODE]):
         sys.exit("Commit your changes first, so that the report matches the code you push.")
+    code = code_id("HEAD") if cuda else None
 
     results, data = run_suite(require_cuda, cuda)
     if not cuda:
         return NOT_TESTED, []
+    if code_id("HEAD") != code:
+        sys.exit("The committed code changed during the test run, so there is no GPU report. Run it again.")
     totals = Counter(case[3] for case in data["cases"] if case[2])
     if not totals["passed"] and not totals["failed"]:
         sys.exit("CUDA was available but no GPU tests ran.")
@@ -66,7 +76,7 @@ def run(require_cuda=False):
     counts = [totals[k] for k in gpu_details.OUTCOMES]
     gpu_details.decode(details, devices, counts)
     report = "{} | torch {} | {} GPU tests passed, {} skipped, {} xfailed, {} failed | code {} | details {}".format(
-        ", ".join(devices), torch.__version__, *counts, code_id("HEAD"), details)
+        ", ".join(devices), torch.__version__, *counts, code, details)
     if len(report) > 64000:
         sys.exit("GPU report is too long to fit in a PR description.")
     comment = "<!-- GPU report: {} | check {} -->".format(report, digest(report))
@@ -231,13 +241,107 @@ def inspect_reports(pr, cwd=None):
     return status, current
 
 
+def github(path, method="GET", **payload):
+    """Call GitHub's API for this repository with the gh tool's login."""
+    command = ["gh", "api", "--hostname", "github.com", "--method", method, "repos/{}/{}".format(REPO, path)]
+    if payload:
+        command += ["--input", "-"]
+    result = subprocess.run(command, input=json.dumps(payload) if payload else None,
+                            stdout=subprocess.PIPE, encoding="utf-8", check=True)
+    return json.loads(result.stdout)
+
+
+def add_report(body, comment):
+    """Add a report to a PR description. Drop reports for other code and from the same setup."""
+    new = REPORT.fullmatch(comment[len("<!-- GPU report: "):-len(" -->")])
+
+    def keep(old):
+        match = REPORT.fullmatch(" ".join(old.group(1).split()))
+        current = match and match["code"] == new["code"]
+        same_setup = match and (match["torch"], match["devices"]) == (new["torch"], new["devices"])
+        return old.group() if current and not same_setup else ""
+
+    body = re.sub(r"<!--\s*GPU report:(.*?)-->", keep, body.replace("\r\n", "\n"), flags=re.S)
+    body = re.sub(re.escape(POSTED).replace(r"\{\}", "[^>]*"), "", body.replace(NOT_TESTED, ""))
+    # A hint for reviewers, not proof. Other agents may not set these variables.
+    agent = " in an AI agent's shell" if os.environ.get("CLAUDECODE") or os.environ.get("AI_AGENT") else ""
+    return "\n\n".join([body.strip(), POSTED.format(agent), comment]).strip() + "\n"
+
+
+def describe_commits(commits):
+    """Draft a PR title and description from [subject, body] pairs, oldest first."""
+    title, text = commits[0]
+    if len(commits) > 1:
+        text = "\n".join("- " + subject for subject, _ in commits)
+    return title, "## What does this change?\n\n" + text
+
+
+class PullRequest:
+    """The PR for the current branch. Checks everything it can before the long test run."""
+
+    def __init__(self, title=None):
+        try:
+            if subprocess.call(["gh", "auth", "status", "--hostname", "github.com"],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL):
+                sys.exit("Log in to GitHub first: gh auth login")
+        except FileNotFoundError:
+            sys.exit("--pr needs GitHub's gh tool. Install it from https://cli.github.com, then run: gh auth login")
+        self.branch = git("rev-parse", "--abbrev-ref", "HEAD").strip()
+        if self.branch in ("HEAD", "master"):
+            sys.exit("Create a branch for your PR first: git checkout -b my-change")
+        try:
+            self.remote = git("config", "remote.pushDefault").strip()
+        except subprocess.CalledProcessError:
+            self.remote = "origin"
+        try:
+            url = git("remote", "get-url", "--push", self.remote).strip()
+            owner = re.search(r"([^:/]+)/[^/]+/?$", url).group(1)
+            git("fetch", "--quiet", "https://github.com/{}.git".format(REPO), "refs/heads/master")
+            log = git("log", "--reverse", "--no-merges", "--format=%s%x1f%b%x1e", "FETCH_HEAD..HEAD")
+            self.push("--dry-run")
+            self.head = "{}:{}".format(owner, self.branch)
+            self.number = self.find()
+        except subprocess.CalledProcessError:
+            sys.exit("\nStopped before the tests, because git or GitHub reported the error above. "
+                     "You need push access to '{}', such as your own fork.".format(self.remote))
+        commits = [[part.strip() for part in entry.split("\x1f")] for entry in log.split("\x1e")[:-1]]
+        if not commits:
+            sys.exit("This branch has no commits that aren't in master. Commit your changes first.")
+        self.title, self.body = describe_commits(commits)
+        self.title = title or self.title
+        print("After the tests, this will push '{}' to '{}' and {}.\n".format(
+            self.branch, self.remote, "update PR #{}".format(self.number) if self.number
+            else "open a PR titled '{}'".format(self.title)), flush=True)
+
+    def push(self, *options):
+        git("push", "--quiet", *options, self.remote, "HEAD:refs/heads/" + self.branch)
+
+    def find(self):
+        prs = github("pulls?state=open&base=master&head=" + quote(self.head))
+        return prs[0]["number"] if prs else None
+
+    def deliver(self, comment):
+        """Push the branch and put the report in the PR. Returns the PR's address."""
+        self.number = self.find()
+        if self.number:
+            # Update the description first, so that the check for the new commit already sees it.
+            body = github("pulls/{}".format(self.number))["body"] or ""
+            pr = github("pulls/{}".format(self.number), "PATCH", body=add_report(body, comment))
+            self.push()
+        else:
+            self.push()
+            pr = github("pulls", "POST", title=self.title, head=self.head, base="master",
+                        body=add_report(self.body, comment))
+        return pr["html_url"]
+
+
 def report_status(pr, cwd=None):
     return inspect_reports(pr, cwd)[0]
 
 
 REASONS = {
     "GPU not tested": "This PR changes the library or its tests, but they haven't been run on a GPU.",
-    "No GPU report": "The PR description has no GPU report.",
+    "No GPU report": "This PR changes the library or its tests, but has no GPU report.",
     "Invalid GPU report": "The GPU report in the PR description is incomplete or was edited.",
     "Outdated GPU report": "The library or its tests changed after the GPU report was generated.",
 }
@@ -245,23 +349,21 @@ REASONS = {
 
 def how_to_fix(status, commit):
     """Explain a failed check. Returns a one-line summary and the steps to fix it."""
-    command = "python tests/gpu_report.py --require-cuda --comment-file /tmp/nnAudio-gpu.txt"
-    summary = "{} On a machine with a CUDA GPU, run `{}` from `Installation`, then paste the output file into the PR description.".format(
-        REASONS[status], command)
+    command = "python tests/gpu_report.py --pr"
+    summary = "{} On a machine with a CUDA GPU, run `{}` from `Installation`.".format(REASONS[status], command)
     steps = """{}
 
-To fix it, check out commit {} on a machine with a CUDA GPU and run:
+To fix it, check out the PR branch at commit {} on a machine with a CUDA GPU and run:
 
     cd Installation
     {}
 
-If tests fail, the report is still saved. Paste it so that reviewers can see the failures.
+This runs the tests, updates the PR description and pushes any new commits, which starts a new
+check. It needs GitHub's gh tool, logged in with gh auth login.
 
-Then edit the PR description. Replace any old GPU report or gpu-not-tested comment
-with the contents of /tmp/nnAudio-gpu.txt.
-
-Saving the description starts a new check. Don't re-run this job, because it would
-read the old description again.""".format(REASONS[status], commit[:7], command)
+Without gh, leave out --pr and paste the comment that the script prints into the PR description.
+Don't re-run this job, because it would read the old description again. Coding agents should
+follow AGENTS.md.""".format(REASONS[status], commit[:7], command)
     return summary, steps
 
 
@@ -312,19 +414,18 @@ def list_prs():
     from tempfile import TemporaryDirectory
     from urllib.request import urlopen
 
-    repo = "KinWaiCheuk/nnAudio"
     url = "https://api.github.com/repos/{}/pulls?base=master&per_page=100&page={}"
     # Inspect only Git metadata. Never check out PR code or modify the local clone.
     with TemporaryDirectory() as tmp:
         git("init", "--bare", "--quiet", cwd=tmp)
         for page in count(1):
-            with urlopen(url.format(repo, page), timeout=30) as response:
+            with urlopen(url.format(REPO, page), timeout=30) as response:
                 prs = json.load(response)
             if not prs:
                 return
             git(
                 "fetch", "--quiet", "--no-tags", "--filter=blob:none",
-                "https://github.com/{}.git".format(repo), "refs/heads/master",
+                "https://github.com/{}.git".format(REPO), "refs/heads/master",
                 *["refs/pull/{}/head".format(pr["number"]) for pr in prs], cwd=tmp
             )
             for pr in prs:
@@ -344,13 +445,28 @@ if __name__ == "__main__":
         import argparse
 
         parser = argparse.ArgumentParser(description=__doc__)
+        parser.add_argument("--pr", action="store_true", help="Push the branch and open or update its PR")
+        parser.add_argument("--title", help="Title for a new PR (default: the first commit's)")
         parser.add_argument("--require-cuda", action="store_true")
         parser.add_argument("--comment-file", type=Path, help="Save the PR comment to this file")
         options = parser.parse_args()
         output = options.comment_file.absolute() if options.comment_file else None
-        comment, failures = run(options.require_cuda)
+        pull_request = PullRequest(options.title) if options.pr else None
+        comment, failures = run(options.require_cuda or options.pr)
         if output:
             output.write_text(comment + "\n", encoding="utf-8")
+        if pull_request:
+            if failures:
+                question = "\n{} test cases failed. Push and show them in the PR anyway? [y/N] ".format(len(failures))
+                if not sys.stdin.isatty() or input(question).strip().lower() not in ("y", "yes"):
+                    sys.exit("\nTests failed, so nothing was pushed. Fix them, commit and run this again.")
+            try:
+                print("\nThe GPU report is in the PR: " + pull_request.deliver(comment))
+            except subprocess.CalledProcessError:
+                print(comment)
+                sys.exit("\nThe tests finished, but git or GitHub reported an error. Push your branch, open "
+                         "the PR if needed and paste the line above into its description.")
+            sys.exit(1 if failures else 0)
         print(comment)
         if failures:
             print("\n{} test cases failed. The report {} includes them. Paste it into the PR description "
