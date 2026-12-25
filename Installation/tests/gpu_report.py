@@ -198,14 +198,48 @@ def report_status(pr, cwd=None):
     return inspect_reports(pr, cwd)[0]
 
 
+REASONS = {
+    "GPU not tested": "This PR changes the library or its tests, but they haven't been run on a GPU.",
+    "No GPU report": "The PR description has no GPU report.",
+    "Invalid GPU report": "The GPU report in the PR description is incomplete or was edited.",
+    "Outdated GPU report": "The library or its tests changed after the GPU report was generated.",
+}
+
+
+def how_to_fix(status, commit):
+    """Explain a failed check. Returns a one-line summary and the steps to fix it."""
+    command = "python tests/gpu_report.py --require-cuda --comment-file /tmp/nnAudio-gpu.txt"
+    summary = "{} On a machine with a CUDA GPU, run `{}` from `Installation`, then paste the output file into the PR description.".format(
+        REASONS[status], command)
+    steps = """{}
+
+To fix it, check out commit {} on a machine with a CUDA GPU and run:
+
+    cd Installation
+    {}
+
+Then edit the PR description. Replace any old GPU report or gpu-not-tested comment
+with the contents of /tmp/nnAudio-gpu.txt.
+
+Saving the description starts a new check. Don't re-run this job, because it would
+read the old description again.""".format(REASONS[status], commit[:7], command)
+    return summary, steps
+
+
 def check():
     import gpu_details
 
     with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as event:
         pr = json.load(event)["pull_request"]
     status, reports = inspect_reports(pr)
+    failed = status != "Not applicable" and not reports
     print(status)
     markdown = gpu_details.markdown(pr, reports) if reports else status
+    if failed:
+        summary, steps = how_to_fix(status, pr["head"]["sha"])
+        print(steps)
+        print("::error title={}::{}".format(status, summary))
+        markdown = "## {}\n\n{}".format(status, steps)
     if reports and "GPU_REPORT_FILE" in os.environ:
         Path(os.environ["GPU_REPORT_FILE"]).write_text(markdown, encoding="utf-8")
     if "GITHUB_STEP_SUMMARY" in os.environ:
@@ -213,7 +247,7 @@ def check():
             markdown = status + "\n\nDownload the full Markdown report from the run's artifacts."
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
             print(markdown, file=summary)
-    if status != "Not applicable" and not reports:
+    if failed:
         sys.exit(1)
 
 
