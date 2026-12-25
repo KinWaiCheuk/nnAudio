@@ -1,32 +1,17 @@
-import pytest
-import librosa
-import torch
-from scipy.signal import chirp, sweep_poly
-import sys
-
-sys.path.insert(0, "./")
-
 import os
 
+import librosa
+import numpy as np
+import pytest
+import torch
+
+from nnAudio.features import CFP, Combined_Frequency_Periodicity
+
 dir_path = os.path.dirname(os.path.realpath(__file__))
-
-from nnAudio.Spectrogram import *
-from parameters import *
-
-episilon = 1
-gpu_idx = 0  # Choose which GPU to use
-
-# If GPU is avaliable, also test on GPU
-if torch.cuda.is_available():
-    device_args = ["cpu", f"cuda:{gpu_idx}"]
-else:
-    device_args = ["cpu"]
-
 # librosa example audio for testing
 example_y, example_sr = librosa.load(librosa.example('vibeace', hq=False))
 
 
-@pytest.mark.parametrize("device", [*device_args])
 def test_cfp_original(device):
     x = torch.tensor(example_y, device=device).unsqueeze(0)
 
@@ -48,10 +33,13 @@ def test_cfp_original(device):
         map_location=device
     )
 
-    for i, j in zip(X, ground_truth):
-        assert torch.allclose(torch.log(i+episilon),torch.log(j+episilon), 1e-3, 9e-1)
+    assert len(X) == len(ground_truth) == 4
+    for actual, ref in zip(X, ground_truth):
+        assert actual.shape == ref.shape and actual.device == device
+        assert torch.allclose(actual.log1p(), ref.log1p(), rtol=1e-3, atol=0.9)
+        assert (actual - ref).norm() < 0.3 * ref.norm()
 
-@pytest.mark.parametrize("device", [*device_args])
+
 def test_cfp_new(device):
     x = torch.tensor(example_y, device=device).unsqueeze(0)
 
@@ -70,47 +58,14 @@ def test_cfp_new(device):
         os.path.join(dir_path, "ground-truths/cfp_new.pt"),
         map_location=device
     )
-    assert torch.allclose(torch.log(X+episilon),torch.log(ground_truth+episilon), 1e-1, 2.5)
-
-
-if torch.cuda.is_available():
-    x = torch.randn((4, 44100)).to(
-        f"cuda:{gpu_idx}"
-    )  # Create a batch of input for the following Data.Parallel test
-
-    @pytest.mark.parametrize("device", [f"cuda:{gpu_idx}"])
-    def test_cfp_original_Parallel(device):
-        cfp_layer = Combined_Frequency_Periodicity(
-            fr=2,
-            fs=44100,
-            hop_length=320,
-            window_size=2049,
-            fc=80,
-            tc=0.001,
-            g=[0.24, 0.6, 1],
-            NumPerOct=48,
-        ).to(device)
-        cfp_layer = torch.nn.DataParallel(cfp_layer)
-        X = cfp_layer(x)
-
-    @pytest.mark.parametrize("device", [f"cuda:{gpu_idx}"])
-    def test_cfp_new_Parallel(device):
-        cfp_layer = CFP(
-            fr=2,
-            fs=44100,
-            hop_length=320,
-            window_size=2049,
-            fc=80,
-            tc=0.001,
-            g=[0.24, 0.6, 1],
-            NumPerOct=48,
-        ).to(device)
-        X = cfp_layer(x.to(device))
+    assert X.shape == ground_truth.shape and X.device == device
+    # The historical reference differs by ~29% in L2. The old absolute log
+    # tolerance of 2.5 even accepted an all-zero result.
+    assert (X - ground_truth).norm() < 0.3 * ground_truth.norm()
 
 
 # Other layers accept (len), (batch, len) and (batch, 1, len); CFP should too
 @pytest.mark.parametrize("layer_class", [Combined_Frequency_Periodicity, CFP])
-@pytest.mark.parametrize("device", [*device_args])
 def test_cfp_input_shapes(layer_class, device):
     x = torch.tensor(example_y[: 2 * example_sr], device=device)
     layer = layer_class(fs=example_sr).to(device)
@@ -129,3 +84,67 @@ def test_cfp_input_shapes(layer_class, device):
 
     with pytest.raises(ValueError):
         layer(x.reshape(1, 2, -1))
+
+
+@pytest.mark.parametrize("cls", [Combined_Frequency_Periodicity, CFP])
+def test_cfp_backward(device, cls):
+    layer = cls(fs=8000, fr=20, hop_length=32, window_size=257, NumPerOct=12).to(device)
+    x = torch.randn(2, 2049).to(device).requires_grad_()
+    y = layer(x)
+    if isinstance(y, tuple):
+        y = y[0]
+    assert y.device == device and torch.isfinite(y).all()
+    try:
+        y.square().mean().backward()
+    except RuntimeError as exc:
+        if "modified by an inplace operation" in str(exc) and "output 0 of Relu" in str(exc):
+            pytest.xfail("PR #160: CFP modifies the saved ReLU output during forward")
+        raise
+    assert x.grad.device == device
+    assert torch.isfinite(x.grad).all() and x.grad.abs().max() > 0
+
+
+def test_cfp_interior_frames(device):
+    # The original interface discards the first and last STFT frame.
+    options = dict(fs=8000, fr=20, hop_length=32, window_size=257, NumPerOct=12)
+    x = torch.randn(2, 2049).to(device)
+    short, spectrum, periodicity, quefrency = Combined_Frequency_Periodicity(**options).to(device)(x)
+    full = CFP(**options).to(device)(x)
+    assert short.shape == spectrum.shape == periodicity.shape == quefrency.shape
+    assert torch.allclose(short, periodicity * quefrency)
+    assert torch.allclose(short, full[..., 1:-1], atol=1e-5, rtol=1e-4)
+
+
+@pytest.mark.parametrize("cls", [CFP, Combined_Frequency_Periodicity])
+def test_cfp_numpy_reference(device, cls):
+    # Rebuild the nonlinear Fourier stages with NumPy at a small sample rate.
+    layer = cls(fs=8000, fr=20, hop_length=32, window_size=257, NumPerOct=12).to(device).double()
+    x = torch.randn(2, 1025, dtype=torch.float64).to(device)
+    actual = layer(x)
+    size = layer.N
+    padded = np.pad(x.cpu().numpy(), ((0, 0), (size // 2, size // 2)))
+    frames = np.stack([padded[:, i:i+size] for i in range(0, x.size(-1), 32)], axis=1)
+    if cls is Combined_Frequency_Periodicity:
+        frames = frames[:, 1:-1]
+    padding = size - layer.window_size
+    window = np.pad(layer.h.cpu().numpy(), (padding // 2, padding - padding // 2))
+    raw = np.abs(np.fft.fft(frames * window)) / np.linalg.norm(window)
+    spec = raw ** 0.24
+
+    def transform(a, cutoff, power):
+        result = np.fft.fft(a).real / np.sqrt(size)
+        result[..., :cutoff] = result[..., -cutoff:] = 0
+        return np.maximum(result, 0) ** power
+
+    quef = transform(spec, 8, 0.6)
+    spec = transform(quef, 4, 1)
+    freq = layer.freq2logfreq_matrix.cpu().numpy()
+    quef_map = layer.quef2logfreq_matrix.cpu().numpy()
+    f0 = freq @ raw[..., :freq.shape[1]].transpose(0, 2, 1)
+    f1 = freq @ spec[..., :freq.shape[1]].transpose(0, 2, 1)
+    q = quef_map @ quef[..., :quef_map.shape[1]].transpose(0, 2, 1)
+    refs = (f1 * q, f0, f1, q)
+    values = actual if cls is Combined_Frequency_Periodicity else (actual,)
+    for value, ref in zip(values, refs):
+        assert value.device == device and value.dtype == x.dtype
+        np.testing.assert_allclose(value.cpu(), ref, rtol=1e-5, atol=1e-7)

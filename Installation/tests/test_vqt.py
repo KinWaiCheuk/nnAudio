@@ -1,82 +1,23 @@
-import pytest
 import librosa
-import torch
-# import torchaudio
-import sys
-
-sys.path.insert(0, "./")
-
-import os
-
-dir_path = os.path.dirname(os.path.realpath(__file__))
-
-from nnAudio.features import CQT2010v2, VQT, CQT1992v2
 import numpy as np
-from parameters import *
+import pytest
+import torch
 
-gpu_idx = 0  # Choose which GPU to use
+from nnAudio.features import CQT2010v2, VQT
 
-# If GPU is avaliable, also test on GPU
-if torch.cuda.is_available():
-    device_args = ["cpu", f"cuda:{gpu_idx}"]
-else:
-    device_args = ["cpu"]
+y, sr = librosa.load(librosa.ex("choice"), duration=5)
 
-# librosa example audio for testing
-y, sr = librosa.load(librosa.ex('choice'), duration=5)
 
-@pytest.mark.parametrize("device", [*device_args])
-def test_vqt_gamma_zero(device):
-    # print('input shape: ', y2.shape)
-    # print('sr: ', sr)
-
-    # nnAudio cqt
-    spec = CQT2010v2(sr=sr, verbose=False).to(device)
-    C2 = spec(torch.tensor(y).unsqueeze(0).to(device), output_format="Magnitude", normalization_type='librosa')
-    C2 = C2.cpu().numpy().squeeze()
-
-    # nnAudio vqt
-    spec = VQT(sr=sr, gamma=0, verbose=False).to(device)
-    V2 = spec(torch.tensor(y).unsqueeze(0).to(device), output_format="Magnitude", normalization_type='librosa')
-    V2 = V2.cpu().numpy().squeeze()
-
-    ## FOR TESTING DIFFERENTS PARAMETERS PURPOSES ONLY
-
-    # # nnAudio cqt
-    # spec = CQT1992v2(sr=sr, verbose=False, hop_length=441, n_bins=128, bins_per_octave=24).to(device)
-    # C2 = spec(torch.tensor(y).unsqueeze(0).to(device), output_format="Magnitude", normalization_type='librosa')
-    # C2 = C2.cpu().numpy().squeeze()
-
-    # # nnAudio vqt
-    # spec = VQT(sr=sr, gamma=0, verbose=False, hop_length=441, n_bins=128, bins_per_octave=24).to(device)
-    # V2 = spec(torch.tensor(y).unsqueeze(0).to(device), output_format="Magnitude", normalization_type='librosa')
-    # V2 = V2.cpu().numpy().squeeze()
-
-    # check mel spect size
-    # spec = torchaudio.transforms.MelSpectrogram(
-    #     sample_rate=22050,
-    #     n_fft=1024,
-    #     hop_length=441,
-    #     f_min=30,
-    #     f_max=11000,
-    #     n_mels=128,
-    #     mel_scale="slaney",
-    #     normalized="frame_length",
-    #     power=1,
-    # ).to(device)
-    # M2 = spec(torch.tensor(y).unsqueeze(0).to(device))
-    # M2 = M2.cpu().numpy().squeeze()
-
-    # print('C2 shape: ', C2.shape)
-    # print('V2 shape: ', V2.shape)
-    # print('V2 shape: ', M2.shape)
-    # print('successfully alter vqt hop length')
-
-    assert (C2 == V2).all() == True
+@pytest.mark.parametrize("output_format", ["Magnitude", "Complex", "Phase"])
+def test_vqt_gamma_zero(device, output_format):
+    x = torch.tensor(y).unsqueeze(0).to(device)
+    options = dict(sr=sr, verbose=False, output_format=output_format)
+    expected = CQT2010v2(**options).to(device)(x)
+    actual = VQT(**options, gamma=0).to(device)(x)
+    assert actual.device == device and torch.equal(actual, expected)
 
 
 @pytest.mark.parametrize("hop, pad_mode", [(65, "constant"), (66, "reflect")])
-@pytest.mark.parametrize("device", [*device_args])
 def test_vqt_octave_hop_alignment(hop, pad_mode, device):
     # Compare the same impulse relative to an interior frame. Hop 64 divides
     # evenly at all four octaves, whose kernel widths vary with gamma.
@@ -91,7 +32,6 @@ def test_vqt_octave_hop_alignment(hop, pad_mode, device):
 
 
 @pytest.mark.parametrize("hop, length", [(3, 128), (441, 22050)])
-@pytest.mark.parametrize("device", [*device_args])
 def test_vqt_gamma_zero_uneven_hop(hop, length, device):
     options = dict(hop_length=hop, n_bins=36, pad_mode="constant",
                    output_format="Complex", verbose=False)
@@ -102,7 +42,6 @@ def test_vqt_gamma_zero_uneven_hop(hop, length, device):
 
 
 @pytest.mark.parametrize("hop", [96, 441])
-@pytest.mark.parametrize("device", [*device_args])
 def test_vqt_legacy_early_downsampling(hop, device):
     # Both hops used to select the same factor (16) and buffers as hop 512.
     options = dict(n_bins=36, pad_mode="constant", verbose=False)
@@ -115,24 +54,43 @@ def test_vqt_legacy_early_downsampling(hop, device):
     assert torch.allclose(layer(x), expected)
 
 
-@pytest.mark.parametrize("device", [*device_args])
-def test_vqt(device):
-    # print('second test')
-    for gamma in [0, 1, 2, 5, 10]:
+@pytest.mark.parametrize("gamma", [0, 1, 2, 5, 10])
+def test_vqt(device, gamma):
+    expected = np.abs(librosa.vqt(y, sr=sr, gamma=gamma))
+    layer = VQT(sr=sr, gamma=gamma, verbose=False).to(device)
+    actual = layer(torch.tensor(y).unsqueeze(0).to(device))[0]
+    assert actual.device == device and actual.shape == expected.shape
+    # Keep the historical peak-error bound and also check the whole spectrogram.
+    np.testing.assert_allclose(actual.cpu(), expected, rtol=1e-3, atol=0.8)
+    assert np.linalg.norm(actual.cpu().numpy() - expected) < 0.2 * np.linalg.norm(expected)
 
-        # librosa vqt
-        V1 = np.abs(librosa.vqt(y, sr=sr, gamma=gamma))
 
-        # nnAudio vqt
-        spec = VQT(sr=sr, gamma=gamma, verbose=False).to(device)
-        V2 = spec(torch.tensor(y).unsqueeze(0).to(device), output_format="Magnitude", normalization_type='librosa')
-        V2 = V2.cpu().numpy().squeeze()
+@pytest.mark.parametrize("cls", [CQT2010v2, VQT])
+@pytest.mark.parametrize("length,hop", [(129, 3), (512, 32), (513, 65), (2049, 66)])
+def test_octave_batch_boundary_gradients(device, cls, length, hop):
+    # Partial bottom octave and non-divisible hops exercise the phase gather.
+    layer = cls(sr=8000, fmin=125, n_bins=37, hop_length=hop, earlydownsample=False,
+                pad_mode="constant", output_format="Complex", verbose=False).to(device)
+    x = torch.randn(2, length * 2).to(device)[:, ::2].requires_grad_()
+    spec = layer(x)
+    assert spec.shape == (2, 37, 1 + length // hop, 2)
+    assert spec.device == device
+    # The rows must remain independent through the multi-phase reshape and scatter.
+    spec[0].square().sum().backward()
+    assert torch.isfinite(x.grad).all()
+    assert x.grad[0].abs().max() > 0
+    assert x.grad[1].abs().max() == 0
+    for i in range(2):
+        assert torch.allclose(spec[i], layer(x[i].detach().contiguous())[0], rtol=1e-4, atol=1e-5)
 
-        # NOTE: there will still be some diff between librosa and nnAudio vqt values (same as cqt)
-        # mainly due to the lengths of both - librosa uses float but nnAudio uses int
-        # this test aims to keep the diff range within a baseline threshold
-        vqt_diff = np.abs(V1 - V2)
 
-        # print('v1 shape: ', V1.shape)
-        # print('v2 shape: ', V2.shape)
-        assert np.allclose(V1,V2,1e-3,0.8)
+@pytest.mark.parametrize("cls", [CQT2010v2, VQT])
+def test_short_reflect_fallback(device, cls):
+    options = dict(sr=8000, fmin=125, n_bins=24, hop_length=15,
+                   earlydownsample=False, output_format="Complex", verbose=False)
+    x = torch.randn(2, 37).to(device)
+    with pytest.warns(UserWarning, match="reflection"):
+        actual = cls(pad_mode="reflect", **options).to(device)(x)
+    expected = cls(pad_mode="constant", **options).to(device)(x)
+    assert actual.device == device and actual.shape == (2, 24, 3, 2)
+    assert torch.allclose(actual, expected)
