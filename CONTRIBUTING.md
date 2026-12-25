@@ -13,7 +13,7 @@ python tests/gpu_report.py --pr
 
 It runs the suite, pushes your branch to `origin` and opens the PR with the GPU report already in the description. The title and description come from your commits. Use `--title` to choose the title, and edit either on GitHub afterwards. After more commits, run the same command to update the PR and its report. If tests fail, it asks before pushing. An interrupted, filtered or broken run produces no report.
 
-This needs GitHub's [gh tool](https://cli.github.com). Install it and run `gh auth login` once.
+`--pr` needs the one-time setup below.
 
 For changes under `Installation/nnAudio` or `Installation/tests`, the check stays red until the PR includes a current report without failed tests. Run the command again whenever files there change. Other changes need no report. Without a CUDA GPU, you can still open the PR as usual.
 
@@ -22,6 +22,23 @@ You can include one report per PyTorch version for the same code. `--pr` keeps c
 Without `gh`, or on a borrowed GPU, leave out `--pr`. The script then prints the report as a hidden HTML comment. Paste the full line into the PR description, including the compressed test data.
 
 Anyone who can view the PR can read the report. It includes device names, software versions, test IDs, timings, outcomes, error types and skip or expected-failure reasons. Error messages and tracebacks are left out. Keep sensitive information out of test parameters and reasons.
+
+### Set up `--pr` once per computer
+
+Only people who want to use `--pr` need this. It lets the script push your branch and open the PR under your own GitHub account.
+
+1. Install GitHub's [gh tool](https://cli.github.com). In a conda environment, you can use `conda install -c conda-forge gh`.
+2. Run `gh auth login`. Choose **GitHub.com**, then **HTTPS**, answer **yes** to authenticating Git and log in with your browser.
+3. If you can't push to `KinWaiCheuk/nnAudio`, work from your own fork. `gh repo fork KinWaiCheuk/nnAudio --clone` creates and downloads one, with `origin` pointing to your fork.
+
+To check the setup, run `gh auth status` and `git remote -v`. The script also checks your login and push access before it starts the tests.
+
+| Who | What to do |
+| --- | --- |
+| You have a CUDA GPU and want one command | Do this setup once, then use `--pr` |
+| You have a CUDA GPU but don't want `gh` | Run `python tests/gpu_report.py` and paste the result into the PR description |
+| You have no CUDA GPU | Open the PR as usual. `gpu-report` stays red until the PR has a GPU report |
+| You're a coding agent | Follow [AGENTS.md](AGENTS.md) |
 
 ## Evaluate GPU compatibility
 
