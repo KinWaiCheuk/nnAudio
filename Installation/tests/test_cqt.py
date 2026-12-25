@@ -280,9 +280,12 @@ def test_cqt_window(layer_class):
 @pytest.mark.parametrize("layer_class", [CQT1992v2, CQT2010, CQT2010v2, VQT])
 def test_cqt_float_and_tuple_windows(layer_class):
     x = torch.randn(22050, generator=torch.Generator().manual_seed(0))
-    kaiser = layer_class(window=("kaiser", 8.0), verbose=False)(x)
-    assert torch.allclose(layer_class(window=8.0, verbose=False)(x), kaiser)
-    tukey = layer_class(window=("tukey", 0.5), verbose=False)(x)
+    with pytest.warns(UserWarning, match="Tuple windows"):
+        kaiser = layer_class(window=("kaiser", 8.0), verbose=False)(x)
+        tukey = layer_class(window=("tukey", 0.5), verbose=False)(x)
+    with pytest.warns(UserWarning, match="Kaiser window"):
+        actual = layer_class(window=8.0, verbose=False)(x)
+    assert torch.allclose(actual, kaiser)
     assert not torch.allclose(tukey, kaiser)
 
 
