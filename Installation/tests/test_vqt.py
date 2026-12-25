@@ -143,6 +143,23 @@ def test_vqt_load_kernels_of_input_rate():
     assert torch.allclose(layer(x), expected)
 
 
+def test_vqt_load_old_kernels_after_another_checkpoint():
+    # The result must not depend on the checkpoint that was loaded before
+    options = dict(sr=44100, verbose=False)
+    expected = VQT(**options).state_dict()
+    layer = VQT(**options)
+    zeroed = layer.state_dict()
+    zeroed.update({k: 0 * v for k, v in zeroed.items() if k.startswith("cqt_kernels")})
+    layer.load_state_dict(zeroed)
+    old = VQT(earlydownsample=False, **options).state_dict()
+    state = VQT(**options).state_dict()
+    state.update({k: v for k, v in old.items() if k.startswith("cqt_kernels")})
+    state._metadata[""]["version"] = 2
+    layer.load_state_dict(state)
+    for name, value in layer.state_dict().items():
+        assert torch.equal(value, expected[name]), name
+
+
 def test_vqt_load_keeps_kernels_without_early_downsampling():
     # With hop 441 no version 2 layer downsampled early, so its kernels were right
     options = dict(hop_length=441, n_bins=36, verbose=False)
