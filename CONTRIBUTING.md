@@ -11,7 +11,22 @@ cd Installation
 python tests/gpu_report.py --pr
 ```
 
-It runs the suite, pushes your branch to `origin` and opens the PR with the GPU report already in the description. The title and description come from your commits. Use `--title` to choose the title, and edit either on GitHub afterwards. After more commits, run the same command to update the PR and its report. If tests fail, it asks before pushing. An interrupted, filtered or broken run produces no report.
+To choose the PR title yourself:
+
+```
+python tests/gpu_report.py --pr --title "Your PR title"
+```
+
+Either command runs the suite, pushes your branch to `origin` and opens a PR to `master` with the hidden GPU report already in the description. The rest comes from your commits:
+
+| | One commit | Several commits |
+| --- | --- | --- |
+| Title without `--title` | The commit's title | The first commit's title |
+| Description | The rest of the commit message | A list of all commit titles |
+
+Use `--title` when the first commit's title doesn't describe the whole PR. You can edit the title and description on GitHub afterwards.
+
+After more commits, run `python tests/gpu_report.py --pr` again. It pushes them and updates the report, but keeps the PR's title and text. `--title` only applies to a new PR. If tests fail, it asks before pushing. An interrupted, filtered or broken run produces no report.
 
 `--pr` needs the one-time setup below.
 
