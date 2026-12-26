@@ -94,7 +94,7 @@ Run `python Installation/tests/gpu_report.py --list` from the repository root to
 
 For details, open the PR's **Checks** tab, select **gpu-report** and follow the link to the **GPU report summary** run. On the run's **Summary** page, review the device totals, failed tests and expected failures, then expand a test file to compare CPU and GPU results and timings. Under **Artifacts**, download `GPU-report-<PR number>.md`. Older comments with only aggregate counts show those totals until the suite is run again.
 
-Pushing a commit or editing the PR description refreshes the check. GitHub validates the contributor's report against the PR's library and test files. The GPU tests run on the contributor's machine. When coverage applies, the check fails for missing, untested, invalid or stale reports, and for any current report with failed tests. A pass on one PyTorch version doesn't hide a failure on another. To block merges on failure, include `gpu-report` in the required status checks for `master`.
+Pushing a commit or editing the PR description refreshes the check. If the report is missing or outdated, the check waits up to two minutes for a new one before it fails. GitHub validates the contributor's report against the PR's library and test files. The GPU tests run on the contributor's machine. When coverage applies, the check fails for missing, untested, invalid or stale reports, and for any current report with failed tests. A pass on one PyTorch version doesn't hide a failure on another. To block merges on failure, include `gpu-report` in the required status checks for `master`.
 
 ## Write tests that run on a GPU
 

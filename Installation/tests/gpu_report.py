@@ -30,6 +30,7 @@ TESTED_CODE = ("Installation/nnAudio", "Installation/tests")
 NOT_TESTED = "<!-- nnAudio: gpu-not-tested -->"
 POSTED = "<!-- nnAudio: posted by gpu_report.py --pr{} -->"
 REPO = "KinWaiCheuk/nnAudio"
+REPORT_WAIT = 120  # seconds
 
 
 def tests_folder():
@@ -361,9 +362,8 @@ To fix it, check out the PR branch at commit {} on a machine with a CUDA GPU and
 This runs the tests, updates the PR description and pushes any new commits, which starts a new
 check. It needs GitHub's gh tool, logged in with gh auth login.
 
-Without gh, leave out --pr and paste the comment that the script prints into the PR description.
-Don't re-run this job, because it would read the old description again. Coding agents should
-follow AGENTS.md.""".format(REASONS[status], commit[:7], command)
+Without gh, leave out --pr and paste the comment that the script prints into the PR description,
+which also starts a new check. Coding agents should follow AGENTS.md.""".format(REASONS[status], commit[:7], command)
     return summary, steps
 
 
@@ -378,13 +378,37 @@ def explain_failures(cases):
     return summary.replace("%", "%25"), "Failed tests:\n" + "\n".join("  " + name for name in names)
 
 
+def wait_for_report(pr):
+    """Inspect the PR's reports. Give a new report or commit time to arrive before failing.
+
+    The event only has the description from the moment of the push or edit that started this check.
+    """
+    result = inspect_reports(pr)
+    deadline = time.monotonic() + REPORT_WAIT
+    while result[0] in REASONS:
+        try:
+            latest = github("pulls/{}".format(pr["number"]))
+        except (OSError, ValueError, subprocess.CalledProcessError):
+            latest = pr  # Try again until the deadline.
+        if latest["head"]["sha"] != pr["head"]["sha"]:
+            return "Replaced by a newer commit, which has its own check", []
+        pr["body"] = latest["body"]
+        result = inspect_reports(pr)
+        if time.monotonic() >= deadline:
+            break
+        if result[0] in REASONS:
+            print("{}. Waiting for an updated PR description.".format(result[0]), flush=True)
+            time.sleep(10)
+    return result
+
+
 def check():
     import gpu_details
 
     with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as event:
         pr = json.load(event)["pull_request"]
-    status, reports = inspect_reports(pr)
-    missing = status != "Not applicable" and not reports
+    status, reports = wait_for_report(pr)
+    missing = status in REASONS
     failures = [case for report in reports if report["details"]
                 for case in gpu_details.failures(report["details"])]
     print(status)
