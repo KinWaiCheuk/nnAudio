@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 import torch
 
-from nnAudio.features import CQT2010v2, VQT
+from nnAudio.features import CQT2010, CQT2010v2, VQT
 
 y, sr = librosa.load(librosa.ex("choice"), duration=5)
 
@@ -88,7 +88,7 @@ def test_vqt(device, gamma):
     assert np.linalg.norm(actual.cpu().numpy() - expected) < 0.2 * np.linalg.norm(expected)
 
 
-@pytest.mark.parametrize("cls", [CQT2010v2, VQT])
+@pytest.mark.parametrize("cls", [CQT2010, CQT2010v2, VQT])
 @pytest.mark.parametrize("length,hop", [(129, 3), (512, 32), (513, 65), (2049, 66)])
 def test_octave_batch_boundary_gradients(device, cls, length, hop):
     # Partial bottom octave and non-divisible hops exercise the phase gather.
@@ -107,7 +107,7 @@ def test_octave_batch_boundary_gradients(device, cls, length, hop):
         assert torch.allclose(spec[i], layer(x[i].detach().contiguous())[0], rtol=1e-4, atol=1e-5)
 
 
-@pytest.mark.parametrize("cls", [CQT2010v2, VQT])
+@pytest.mark.parametrize("cls", [CQT2010, CQT2010v2, VQT])
 def test_short_reflect_fallback(device, cls):
     options = dict(sr=8000, fmin=125, n_bins=24, hop_length=15,
                    earlydownsample=False, output_format="Complex", verbose=False)

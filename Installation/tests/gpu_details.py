@@ -170,8 +170,8 @@ def markdown(pr, reports):
     if "number" in pr:
         title += " for PR #{}".format(pr["number"])
     lines = [title, "",
-             "Contributor-reported pytest results for [`{}`]({}/commit/{}). "
-             "Actions checked the report against the source and test files in this PR.".format(
+             "The contributor ran these tests on their own machine, because GitHub's runners have no GPU. "
+             "Actions only checked that the report matches the library and tests in [`{}`]({}/commit/{}).".format(
                  head[:7], REPO, head), ""]
     for report in reports:
         lines.extend(render_run(report, REPO + "/blob/" + head))

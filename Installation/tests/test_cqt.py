@@ -34,6 +34,22 @@ def test_cqt2010_uneven_hop_gradients(device, cls):
     assert torch.allclose(x.grad, ref.grad, rtol=1e-4, atol=1e-5)
 
 
+@pytest.mark.parametrize("cls", [CQT2010, CQT2010v2])
+@pytest.mark.parametrize("hop,reference", [(17, 4), (40, 8)])
+def test_cqt2010_uneven_hop_early_downsampling(device, cls, hop, reference):
+    # CQT2010 used to downsample both by 4, which shortened hop 17 to 16. Each
+    # reference hop has the right factor (1 and 2) and halves exactly every octave.
+    options = dict(sr=8000, fmin=50, n_bins=18, bins_per_octave=6,
+                   output_format="Complex", verbose=False)
+    x = torch.randn(1, 2049).to(device)
+    actual = cls(hop_length=hop, **options).to(device)(x)
+    assert actual.shape == (1, 18, 1 + x.size(-1) // hop, 2)
+    aligned = cls(hop_length=reference, **options).to(device)(x)
+    common = int(np.lcm(hop, reference))
+    assert torch.allclose(actual[:, :, ::common // hop], aligned[:, :, ::common // reference],
+                          rtol=1e-4, atol=1e-5)
+
+
 @pytest.mark.parametrize("cls,fmin", [(CQT1992, 220), (CQT2010, 110)])
 def test_cqt_log_sweep(device, cls, fmin):
     sr, hop, bins = 44100, 512, 160
@@ -254,12 +270,13 @@ def test_cqt_2010_v2_linear(device):
     assert np.allclose(X.cpu(), ground_truth, rtol=1e-3, atol=1e-3)
 
 
+@pytest.mark.parametrize("cls", [CQT2010, CQT2010v2])
 @pytest.mark.parametrize("hop", [1024, 1148, 1280])
-def test_cqt_2010_v2_octave_hop_alignment(hop, device):
+def test_cqt_2010_octave_hop_alignment(hop, device, cls):
     options = dict(sr=48000, n_bins=108, pad_mode="constant",
                    output_format="Complex", verbose=False)
     x = torch.randn(131073, generator=torch.Generator().manual_seed(139)).to(device)
-    actual = CQT2010v2(hop_length=hop, **options).to(device)(x)
+    actual = cls(hop_length=hop, **options).to(device)(x)
     assert actual.shape == (1, 108, 1 + len(x) // hop, 2)
 
     # Move an interior frame onto the reference grid without changing its audio.
@@ -268,7 +285,7 @@ def test_cqt_2010_v2_octave_hop_alignment(hop, device):
     center = frame * hop
     shift = -center % 256
     shifted = torch.nn.functional.pad(x, (shift, 0))
-    reference = CQT2010v2(hop_length=256, **options).to(device)(shifted)
+    reference = cls(hop_length=256, **options).to(device)(shifted)
     expected = reference[:, :, (center + shift) // 256]
     assert actual[:, :, frame].shape == expected.shape
     assert torch.allclose(actual[:, :, frame], expected, rtol=1e-4, atol=1e-5)
