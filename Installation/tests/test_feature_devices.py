@@ -78,6 +78,33 @@ def test_feature_batches(device, cls, options, bins):
 
 
 @pytest.mark.parametrize("cls,options,bins", FEATURES)
+def test_gradient_with_silence(device, cls, options, bins):
+    # A clip padded with zeros, next to one that is silent throughout.
+    if cls is STFT:
+        options = dict(options, output_format="Magnitude")
+    layer = cls(**options).to(device)
+    wave = torch.randn(2, 4096).to(device)
+    wave[0, 2048:] = 0
+    wave[1] = 0
+    expected = outputs(layer(wave))
+    wave.requires_grad_()
+    actual = outputs(layer(wave))
+    for value, ref in zip(actual, expected):
+        assert torch.equal(value, ref)
+
+    loss = sum((value - 1).square().mean() for value in actual)
+    grad, = torch.autograd.grad(loss, wave, create_graph=True)
+    assert torch.isfinite(grad).all()
+    assert grad[0, :2048].abs().max() > 0
+    assert grad[1].abs().max() == 0
+    # Gradient penalties differentiate a second time. CFP's root compression
+    # has no finite second derivative at 0, even for noise.
+    if cls not in (CFP, Combined_Frequency_Periodicity):
+        second, = torch.autograd.grad(grad.square().sum(), wave)
+        assert torch.isfinite(second).all()
+
+
+@pytest.mark.parametrize("cls,options,bins", FEATURES)
 def test_checkpoint_and_precision(device, cls, options, bins):
     # Load a CPU checkpoint into the target, then change the dtype and move back.
     reference = cls(**options)

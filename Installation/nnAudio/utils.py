@@ -209,6 +209,18 @@ def complex_mul(cqt_filter, stft):
     return CQT_real, CQT_imag
 
 
+def _sqrt_power(power):
+    """Square root of a power spectrogram, with gradient 0 instead of NaN where it is 0.
+
+    The slope of ``sqrt`` at 0 is infinite, so digital silence (e.g. a padded clip)
+    would otherwise turn the gradient of the waveform into NaN.
+    """
+    if not power.requires_grad:
+        return torch.sqrt(power)
+    silent = power == 0
+    return torch.sqrt(power.masked_fill(silent, 1)).masked_fill(silent, 0)
+
+
 def broadcast_dim(x):
     """
     Auto broadcast input so that it can fits into a Conv1d

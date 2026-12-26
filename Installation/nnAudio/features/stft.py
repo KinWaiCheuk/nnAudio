@@ -4,6 +4,7 @@ import torch
 import numpy as np
 from time import time
 from ..utils import *
+from ..utils import _sqrt_power
 
 
 class STFTBase(nn.Module):
@@ -330,7 +331,7 @@ class STFT(STFTBase):
                     spec + 1e-8
                 )  # prevent Nan gradient when sqrt(0) due to output=0
             else:
-                return torch.sqrt(spec)
+                return _sqrt_power(spec)
 
         elif output_format == "Complex":
             return torch.stack(

@@ -3,7 +3,7 @@ import torch
 import numpy as np
 from time import time
 from ..utils import *
-from ..utils import *
+from ..utils import _sqrt_power
 
 
 class CQT1992(nn.Module):
@@ -240,7 +240,7 @@ class CQT1992(nn.Module):
 
         if output_format == "Magnitude":
             # Getting CQT Amplitude
-            return torch.sqrt(CQT.pow(2).sum(-1))
+            return _sqrt_power(CQT.pow(2).sum(-1))
 
         elif output_format == "Complex":
             return CQT
@@ -534,7 +534,7 @@ class CQT2010(nn.Module):
 
         if output_format == "Magnitude":
             # Getting CQT Amplitude
-            return torch.sqrt(CQT.pow(2).sum(-1))
+            return _sqrt_power(CQT.pow(2).sum(-1))
 
         elif output_format == "Complex":
             return CQT
@@ -758,7 +758,7 @@ class CQT1992v2(nn.Module):
         if output_format == "Magnitude":
             if self.trainable == False:
                 # Getting CQT Amplitude
-                CQT = torch.sqrt(CQT_real.pow(2) + CQT_imag.pow(2))
+                CQT = _sqrt_power(CQT_real.pow(2) + CQT_imag.pow(2))
             else:
                 CQT = torch.sqrt(CQT_real.pow(2) + CQT_imag.pow(2) + 1e-8)
             return CQT
@@ -1167,7 +1167,7 @@ class CQT2010v2(nn.Module):
         if output_format == "Magnitude":
             if self.trainable == False:
                 # Getting CQT Amplitude
-                return torch.sqrt(CQT.pow(2).sum(-1))
+                return _sqrt_power(CQT.pow(2).sum(-1))
             else:
                 return torch.sqrt(CQT.pow(2).sum(-1) + 1e-8)
 
