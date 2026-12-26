@@ -74,7 +74,7 @@ From `Installation`, run the following command in each environment. It fails if 
 python tests/gpu_report.py --require-cuda
 ```
 
-For a strict audit, run `pytest --require-cuda --runxfail -ra`. This treats known defects as failures. Ordinary runs use `xfail` only when they reproduce the specific [CQT sign error](https://github.com/KinWaiCheuk/nnAudio/pull/165) or the [CFP backward error](https://github.com/KinWaiCheuk/nnAudio/pull/160). Once the defect is fixed, its assertions run normally.
+For a strict audit, run `pytest --require-cuda --runxfail -ra`. This treats known defects as failures. Ordinary runs use `xfail` only when they reproduce the specific [CQT sign error](https://github.com/KinWaiCheuk/nnAudio/pull/165). Once the defect is fixed, its assertions run normally.
 
 Use `pytest --require-cuda -ra --durations=15` to see where the suite spends time. The CUDA tests check input and parameter gradients against finite differences, including second derivatives through frozen transforms. They also compare long waveforms with `torch.stft` and resume mixed-precision training from a checkpoint.
 

@@ -87,21 +87,32 @@ def test_cfp_input_shapes(layer_class, device):
 
 
 @pytest.mark.parametrize("cls", [Combined_Frequency_Periodicity, CFP])
-def test_cfp_backward(device, cls):
-    layer = cls(fs=8000, fr=20, hop_length=32, window_size=257, NumPerOct=12).to(device)
+@pytest.mark.parametrize("g", [[0.24, 0.6, 1], [0.24, 0.6], [0.24, 0, 1]])
+def test_cfp_backward(device, cls, g):
+    layer = cls(fs=8000, fr=20, hop_length=32, window_size=257, g=g, NumPerOct=12).to(device)
     x = torch.randn(2, 2049).to(device).requires_grad_()
     y = layer(x)
     if isinstance(y, tuple):
         y = y[0]
     assert y.device == device and torch.isfinite(y).all()
-    try:
-        y.square().mean().backward()
-    except RuntimeError as exc:
-        if "modified by an inplace operation" in str(exc) and "output 0 of Relu" in str(exc):
-            pytest.xfail("PR #160: CFP modifies the saved ReLU output during forward")
-        raise
+    y.square().mean().backward()
     assert x.grad.device == device
     assert torch.isfinite(x.grad).all() and x.grad.abs().max() > 0
+
+
+def test_cfp_gradient_matches_finite_difference(device):
+    # smooth exponents: the default ones are too steep near zero for finite differences
+    layer = CFP(fs=16000, g=[1, 2, 1]).to(device).double()
+    x = torch.randn(1, 8000, dtype=torch.float64).to(device).requires_grad_()
+    direction = torch.randn_like(x)
+    layer(x).sum().backward()
+    analytic = (x.grad * direction).sum()
+    eps = 1e-6
+    with torch.no_grad():
+        numeric = (
+            layer(x + eps * direction).sum() - layer(x - eps * direction).sum()
+        ) / (2 * eps)
+    assert torch.allclose(analytic, numeric, rtol=1e-3)
 
 
 def test_cfp_interior_frames(device):
