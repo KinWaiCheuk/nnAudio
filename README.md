@@ -37,23 +37,25 @@ or
 https://kinwaicheuk.github.io/nnAudio/index.html
 
 ## Comparison with other libraries
-| Feature | [nnAudio](https://github.com/KinWaiCheuk/nnAudio) | [torch.stft](https://github.com/pytorch/pytorch/blob/master/aten/src/ATen/native/SpectralOps.cpp) | [kapre](https://github.com/keunwoochoi/kapre) | [torchaudio](https://github.com/pytorch/audio) | [tf.signal](https://github.com/tensorflow/tensorflow/tree/master/tensorflow/python/ops/signal) | [torch-stft](https://github.com/pseeth/torch-stft) | [librosa](https://github.com/librosa/librosa) |
-| ------- | ------- | ---------- | ----- | ---------- | ---------------------------- | ---------- | ------- |
-| Trainable | ✅ | ❌| ✅ | ❌ | ❌ | ✅ | ❌ |
-| Differentiable | ✅  | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
-| Linear frequency STFT| ✅  | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Logarithmic frequency STFT| ✅  | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ |
-| Inverse STFT| ✅  | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Griffin-Lim| ✅  | ❌ | ❌ | ✅ | ✅ | ❌ | ✅ |
-| Mel | ✅ | ❌ | ✅ | ✅ | ✅ | ❌ | ✅ |
-| MFCC | ✅  | ❌ | ❌ | ✅| ✅ | ❌ | ✅ |
-| CQT | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
-| VQT | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ |
-| Gammatone | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| CFP<sup>1</sup> | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| GPU support | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
+| Feature | [nnAudio](https://github.com/KinWaiCheuk/nnAudio) | [torch.stft](https://github.com/pytorch/pytorch/blob/master/aten/src/ATen/native/SpectralOps.cpp) | [kapre](https://github.com/keunwoochoi/kapre) | [torchaudio](https://github.com/pytorch/audio) | [tf.signal](https://github.com/tensorflow/tensorflow/tree/master/tensorflow/python/ops/signal) | [torch-stft](https://github.com/pseeth/torch-stft) | [librosa](https://github.com/librosa/librosa) | [torchlibrosa](https://github.com/qiuqiangkong/torchlibrosa) |
+| ------- | ------- | ---------- | ----- | ---------- | ---------------------------- | ---------- | ------- | ------- |
+| Trainable | ✅ | ❌| ✅ | ❌ | ❌ | ✅ | ❌ | ✅ |
+| Differentiable | ✅  | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ |
+| Linear frequency STFT| ✅  | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Logarithmic frequency STFT| ✅  | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Inverse STFT| ✅  | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Griffin-Lim| ✅  | ❌ | ❌ | ✅ | ✅ | ❌ | ✅ | ❌ |
+| Mel | ✅ | ❌ | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ |
+| MFCC | ✅  | ❌ | ❌ | ✅| ✅ | ❌ | ✅ | ❌ |
+| CQT | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ | ❌ |
+| VQT | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ | ❌ |
+| Gammatone | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| CFP<sup>1</sup> | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| GPU support | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ |
 
 ✅: Fully support    ☑️: Developing (only available in dev version)    ❌: Not support
+
+In torchlibrosa, [`STFT`](https://github.com/qiuqiangkong/torchlibrosa/blob/d4e8add6c9ee49ae531c78a4901e4fdcc88c746a/torchlibrosa/stft.py#L155-L219) and [`LogmelFilterBank`](https://github.com/qiuqiangkong/torchlibrosa/blob/d4e8add6c9ee49ae531c78a4901e4fdcc88c746a/torchlibrosa/stft.py#L671-L694) default to frozen parameters. Pass `freeze_parameters=False` to train their weights. Log-Mel features use a Mel filter bank after the linear-frequency STFT.
 
 <sup>1</sup> [Combining Spectral and Temporal Representations for Multipitch Estimation of Polyphonic Music](https://ieeexplore.ieee.org/document/7118691)
 
