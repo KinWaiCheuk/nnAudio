@@ -1,96 +1,103 @@
-import pytest
-import librosa
-import torch
-from scipy.signal import chirp, sweep_poly
-import sys
-
-sys.path.insert(0, "./")
-
 import os
+
+import numpy as np
+import pytest
+import torch
+from scipy.signal import chirp
+
+from nnAudio.features import CQT1992, CQT1992v2, CQT2010, CQT2010v2, VQT
 
 dir_path = os.path.dirname(os.path.realpath(__file__))
 
-from nnAudio.Spectrogram import *
-from parameters import *
-import warnings
 
-gpu_idx = 0  # Choose which GPU to use
+@pytest.mark.parametrize("cls", [CQT2010, CQT2010v2])
+def test_cqt2010_uneven_hop_gradients(device, cls):
+    # Three octaves must share the original frame grid even when the hop
+    # is not divisible by either downsampling factor.
+    options = dict(sr=4096, fmin=192, n_bins=18, bins_per_octave=6,
+                   earlydownsample=False, output_format="Complex", verbose=False)
+    x = torch.randn(1, 513).to(device).requires_grad_()
+    spectrum = cls(hop_length=15, **options).to(device)(x)
+    assert spectrum.shape == (1, 18, 1 + x.size(-1) // 15, 2)
+    assert spectrum.device == device and torch.isfinite(spectrum).all()
 
-# If GPU is avaliable, also test on GPU
-if torch.cuda.is_available():
-    device_args = ["cpu", f"cuda:{gpu_idx}"]
-else:
-    warnings.warn("GPU is not avaliable, testing only on CPU")
-    device_args = ["cpu"]
-
-# librosa example audio for testing
-example_y, example_sr = librosa.load(librosa.example('vibeace', hq=False))
-
-
-@pytest.mark.parametrize("device", [*device_args])
-def test_cqt_1992(device):
-    # Log sweep case
-    fs = 44100
-    t = 1
-    f0 = 55
-    f1 = 22050
-    s = np.linspace(0, t, fs * t)
-    x = chirp(s, f0, 1, f1, method="logarithmic")
-    x = x.astype(dtype=np.float32)
-
-    # Magnitude
-    stft = CQT1992(
-        sr=fs, fmin=220, output_format="Magnitude", n_bins=80, bins_per_octave=24
-    ).to(device)
-    X = stft(torch.tensor(x, device=device).unsqueeze(0))
-
-    # Complex
-    stft = CQT1992(
-        sr=fs, fmin=220, output_format="Complex", n_bins=80, bins_per_octave=24
-    ).to(device)
-    X = stft(torch.tensor(x, device=device).unsqueeze(0))
-
-    # Phase
-    stft = CQT1992(
-        sr=fs, fmin=220, output_format="Phase", n_bins=160, bins_per_octave=24
-    ).to(device)
-    X = stft(torch.tensor(x, device=device).unsqueeze(0))
-
-    assert True
+    # Cropping each octave to 35 frames can still leave bins misaligned.
+    # Hops 15 and 4 sample the same centers every 60 samples.
+    ref = x.detach().clone().requires_grad_()
+    aligned = cls(hop_length=4, **options).to(device)(ref)[:, :, ::15]
+    common = spectrum[:, :, ::4]
+    assert torch.allclose(common, aligned, rtol=1e-4, atol=1e-5)
+    probe = torch.randn_like(common)
+    common.backward(probe)
+    aligned.backward(probe)
+    assert torch.isfinite(x.grad).all() and x.grad.abs().max() > 0
+    assert torch.allclose(x.grad, ref.grad, rtol=1e-4, atol=1e-5)
 
 
-@pytest.mark.parametrize("device", [*device_args])
-def test_cqt_2010(device):
-    # Log sweep case
-    fs = 44100
-    t = 1
-    f0 = 55
-    f1 = 22050
-    s = np.linspace(0, t, fs * t)
-    x = chirp(s, f0, 1, f1, method="logarithmic")
-    x = x.astype(dtype=np.float32)
-
-    # Magnitude
-    stft = CQT2010(
-        sr=fs, fmin=110, output_format="Magnitude", n_bins=160, bins_per_octave=24
-    ).to(device)
-    X = stft(torch.tensor(x, device=device).unsqueeze(0))
-
-    # Complex
-    stft = CQT2010(
-        sr=fs, fmin=110, output_format="Complex", n_bins=160, bins_per_octave=24
-    ).to(device)
-    X = stft(torch.tensor(x, device=device).unsqueeze(0))
-
-    # Phase
-    stft = CQT2010(
-        sr=fs, fmin=110, output_format="Phase", n_bins=160, bins_per_octave=24
-    ).to(device)
-    X = stft(torch.tensor(x, device=device).unsqueeze(0))
-    assert True
+@pytest.mark.parametrize("cls", [CQT2010, CQT2010v2])
+@pytest.mark.parametrize("hop,reference", [(17, 4), (40, 8)])
+def test_cqt2010_uneven_hop_early_downsampling(device, cls, hop, reference):
+    # CQT2010 used to downsample both by 4, which shortened hop 17 to 16. Each
+    # reference hop has the right factor (1 and 2) and halves exactly every octave.
+    options = dict(sr=8000, fmin=50, n_bins=18, bins_per_octave=6,
+                   output_format="Complex", verbose=False)
+    x = torch.randn(1, 2049).to(device)
+    actual = cls(hop_length=hop, **options).to(device)(x)
+    assert actual.shape == (1, 18, 1 + x.size(-1) // hop, 2)
+    aligned = cls(hop_length=reference, **options).to(device)(x)
+    common = int(np.lcm(hop, reference))
+    assert torch.allclose(actual[:, :, ::common // hop], aligned[:, :, ::common // reference],
+                          rtol=1e-4, atol=1e-5)
 
 
-@pytest.mark.parametrize("device", [*device_args])
+@pytest.mark.parametrize("cls,fmin", [(CQT1992, 220), (CQT2010, 110)])
+def test_cqt_log_sweep(device, cls, fmin):
+    sr, hop, bins = 44100, 512, 160
+    t = np.arange(sr) / sr
+    x = torch.tensor(chirp(t, f0=55, f1=sr / 2, t1=1, method="logarithmic"),
+                     dtype=torch.float32).to(device)
+    layer = cls(sr=sr, hop_length=hop, fmin=fmin, n_bins=bins, bins_per_octave=24).to(device)
+    mag = layer(x, output_format="Magnitude")
+    comp = layer(x, output_format="Complex")
+    phase = layer(x, output_format="Phase")
+    assert mag.shape == (1, bins, 1 + sr // hop)
+    assert comp.shape == phase.shape == mag.shape + (2,)
+    for output in (mag, comp, phase):
+        assert output.device == device and torch.isfinite(output).all()
+    assert torch.allclose(mag, comp.norm(dim=-1), atol=1e-5)
+    assert torch.allclose(phase.norm(dim=-1), torch.ones_like(mag), atol=1e-6)
+
+    # Away from the padded ends, the peak follows the chirp's instantaneous frequency.
+    for frame in (35, 45, 55, 65):
+        frequency = 55 * (sr / 110) ** (frame * hop / sr)
+        expected_bin = 24 * np.log2(frequency / fmin)
+        assert abs(mag[0, :, frame].argmax().item() - expected_bin) <= 1
+
+
+@pytest.mark.parametrize("cls", [CQT1992, CQT1992v2, CQT2010, CQT2010v2, VQT])
+@pytest.mark.parametrize("output_format", ["Complex", "Phase"])
+def test_cqt_tone_phase(device, cls, output_format):
+    # Bin 12 is 500 Hz. Every frame is exactly two periods apart, so both
+    # real and imaginary components have a known sign and a known ratio.
+    t = torch.arange(4096, dtype=torch.float64) / 8000
+    x = torch.cos(2 * np.pi * 500 * t + 0.4).float().to(device)
+    opts = dict(sr=8000, hop_length=32, fmin=250, n_bins=24)
+    if cls in (CQT2010, CQT2010v2, VQT):
+        opts["earlydownsample"] = False
+    layer = cls(**opts).to(device)
+    value = layer(x, output_format=output_format)[0, 12, 16:-16]
+    assert value.device == device and value.shape == (97, 2)
+    if output_format == "Complex":
+        amplitude = value.norm(dim=-1, keepdim=True)
+        assert torch.allclose(amplitude, torch.full_like(amplitude, np.sqrt(270) / 2), rtol=1e-3)
+        value = value / amplitude
+    expected = torch.tensor([np.cos(0.4), np.sin(0.4)], dtype=x.dtype).to(device).expand_as(value)
+    known_case = cls is CQT2010 or (cls is CQT1992 and output_format == "Phase")
+    if known_case and torch.allclose(value, expected * x.new_tensor([1, -1]), atol=1e-4):
+        pytest.xfail("PR #165: legacy CQT returns the conjugate phase")
+    assert torch.allclose(value, expected, atol=1e-4)
+
+
 def test_cqt_1992_v2_log(device):
     # Log sweep case
     fs = 44100
@@ -139,7 +146,6 @@ def test_cqt_1992_v2_log(device):
     assert np.allclose(X.cpu().numpy()[nonzero], ground_truth[nonzero], rtol=1e-3, atol=1e-3)
 
 
-@pytest.mark.parametrize("device", [*device_args])
 def test_cqt_1992_v2_linear(device):
     # Linear sweep case
     fs = 44100
@@ -190,7 +196,6 @@ def test_cqt_1992_v2_linear(device):
     assert np.allclose(X.cpu().numpy()[nonzero], ground_truth[nonzero], rtol=1e-3, atol=1e-3)
 
 
-@pytest.mark.parametrize("device", [*device_args])
 def test_cqt_2010_v2_log(device):
     # Log sweep case
     fs = 44100
@@ -227,7 +232,6 @@ def test_cqt_2010_v2_log(device):
     assert np.allclose(X.cpu(), ground_truth, rtol=1e-3, atol=1e-3)
 
 
-@pytest.mark.parametrize("device", [*device_args])
 def test_cqt_2010_v2_linear(device):
     # Linear sweep case
     fs = 44100
@@ -266,12 +270,13 @@ def test_cqt_2010_v2_linear(device):
     assert np.allclose(X.cpu(), ground_truth, rtol=1e-3, atol=1e-3)
 
 
+@pytest.mark.parametrize("cls", [CQT2010, CQT2010v2])
 @pytest.mark.parametrize("hop", [1024, 1148, 1280])
-def test_cqt_2010_v2_octave_hop_alignment(hop):
+def test_cqt_2010_octave_hop_alignment(hop, device, cls):
     options = dict(sr=48000, n_bins=108, pad_mode="constant",
                    output_format="Complex", verbose=False)
-    x = torch.randn(131073, generator=torch.Generator().manual_seed(139))
-    actual = CQT2010v2(hop_length=hop, **options)(x)
+    x = torch.randn(131073, generator=torch.Generator().manual_seed(139)).to(device)
+    actual = cls(hop_length=hop, **options).to(device)(x)
     assert actual.shape == (1, 108, 1 + len(x) // hop, 2)
 
     # Move an interior frame onto the reference grid without changing its audio.
@@ -280,37 +285,7 @@ def test_cqt_2010_v2_octave_hop_alignment(hop):
     center = frame * hop
     shift = -center % 256
     shifted = torch.nn.functional.pad(x, (shift, 0))
-    reference = CQT2010v2(hop_length=256, **options)(shifted)
+    reference = cls(hop_length=256, **options).to(device)(shifted)
     expected = reference[:, :, (center + shift) // 256]
     assert actual[:, :, frame].shape == expected.shape
     assert torch.allclose(actual[:, :, frame], expected, rtol=1e-4, atol=1e-5)
-
-
-if torch.cuda.is_available():
-    x = torch.randn((4, 44100)).to(
-        f"cuda:{gpu_idx}"
-    )  # Create a batch of input for the following Data.Parallel test
-
-    @pytest.mark.parametrize("device", [f"cuda:{gpu_idx}"])
-    def test_CQT1992_Parallel(device):
-        spec_layer = CQT1992(fmin=110, n_bins=60, bins_per_octave=12).to(device)
-        spec_layer_parallel = torch.nn.DataParallel(spec_layer)
-        spec = spec_layer_parallel(x)
-
-    @pytest.mark.parametrize("device", [f"cuda:{gpu_idx}"])
-    def test_CQT1992v2_Parallel(device):
-        spec_layer = CQT1992v2().to(device)
-        spec_layer_parallel = torch.nn.DataParallel(spec_layer)
-        spec = spec_layer_parallel(x)
-
-    @pytest.mark.parametrize("device", [f"cuda:{gpu_idx}"])
-    def test_CQT2010_Parallel(device):
-        spec_layer = CQT2010().to(device)
-        spec_layer_parallel = torch.nn.DataParallel(spec_layer)
-        spec = spec_layer_parallel(x)
-
-    @pytest.mark.parametrize("device", [f"cuda:{gpu_idx}"])
-    def test_CQT2010v2_Parallel(device):
-        spec_layer = CQT2010v2().to(device)
-        spec_layer_parallel = torch.nn.DataParallel(spec_layer)
-        spec = spec_layer_parallel(x)

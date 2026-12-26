@@ -272,6 +272,9 @@ class CQT2010(nn.Module):
     early downsampling factor is to downsample the input audio to reduce the CQT kernel size.
     The result with and without early downsampling are more or less the same except in the very low
     frequency region where freq < 40Hz.
+
+    Frame ``i`` has nominal center time ``i * hop_length / sr`` seconds, using the original input
+    parameters, even with early downsampling.
     """
 
     def __init__(
@@ -366,15 +369,18 @@ class CQT2010(nn.Module):
             if verbose == True:
                 print("Creating early downsampling filter ...", end="\r")
             start = time()
+            # Only powers of two which divide the hop can be decimated exactly.
+            hop_divisor = int(hop_length) & -int(hop_length)
             (
                 sr,
-                self.hop_length,
+                _,
                 self.downsample_factor,
                 early_downsample_filter,
                 self.earlydownsample,
             ) = get_early_downsample_params(
-                sr, hop_length, fmax_t, Q, self.n_octaves, verbose
+                sr, hop_divisor, fmax_t, Q, self.n_octaves, verbose
             )
+            self.hop_length = hop_length // self.downsample_factor
 
             self.register_buffer("early_downsample_filter", early_downsample_filter)
             if verbose == True:
@@ -498,33 +504,19 @@ class CQT2010(nn.Module):
             x = downsampling_by_n(
                 x, self.early_downsample_filter, self.downsample_factor
             )
-        hop = self.hop_length
-
-        CQT = get_cqt_complex2(
-            x,
-            self.cqt_kernels_real,
-            self.cqt_kernels_imag,
-            hop,
-            self.padding,
-            wcos=self.wcos,
-            wsin=self.wsin,
-        )
-
-        x_down = x  # Preparing a new variable for downsampling
-        for i in range(self.n_octaves - 1):
-            hop = hop // 2
-            x_down = downsampling_by_2(x_down, self.lowpass_filter)
-
-            CQT1 = get_cqt_complex2(
-                x_down,
-                self.cqt_kernels_real,
-                self.cqt_kernels_imag,
-                hop,
-                self.padding,
-                wcos=self.wcos,
-                wsin=self.wsin,
+        # Take the STFT of each octave on the same frame grid, then apply the CQT
+        # kernels in the frequency domain.
+        stft_kernels = [(self.wcos, self.wsin, self.padding)] * self.n_octaves
+        octaves = []
+        for stft in _iter_octaves(x, self.hop_length, self.lowpass_filter, stft_kernels):
+            # The conjugate keeps this layer's imaginary sign, opposite to CQT2010v2's.
+            real, imag = complex_mul(
+                (self.cqt_kernels_real, self.cqt_kernels_imag),
+                (stft[..., 0], -stft[..., 1]),
             )
-            CQT = torch.cat((CQT1, CQT), 1)
+            octaves.append(torch.stack((real, imag), -1))
+            del stft  # Free it before the next octave is computed.
+        CQT = torch.cat(octaves[::-1], 1)
 
         CQT = CQT[:, -self.n_bins :, :]  # Removing unwanted top bins
 
@@ -803,17 +795,21 @@ class CQT1992v2(nn.Module):
 
 
 def _cqt_octaves(x, hop, lowpass_filter, kernels):
+    """Apply (real, imag, padding) tuples and join the octaves from low to high."""
+    octaves = list(_iter_octaves(x, hop, lowpass_filter, kernels))
+    return torch.cat(octaves[::-1], dim=1)
+
+
+def _iter_octaves(x, hop, lowpass_filter, kernels):
     """Apply (real, imag, padding) tuples from the highest octave down."""
-    octaves = []
     for i, (real, imag, padding) in enumerate(kernels):
         if i:
             if hop % 2:
-                octaves.extend(_odd_hop_octaves(x, hop, lowpass_filter, kernels[i:]))
-                break
+                yield from _odd_hop_octaves(x, hop, lowpass_filter, kernels[i:])
+                return
             x = downsampling_by_2(x, lowpass_filter)
             hop //= 2
-        octaves.append(get_cqt_complex(x, real, imag, hop, padding))
-    return torch.cat(octaves[::-1], dim=1)
+        yield get_cqt_complex(x, real, imag, hop, padding)
 
 
 def _odd_hop_octaves(x, hop, lowpass_filter, kernels):
