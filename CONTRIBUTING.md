@@ -1,5 +1,9 @@
 # Contributing to nnAudio
 
+## Plan your pull request
+
+Put related fixes to the same module in one PR, with one commit per bug. They are easier to review together, and separate commits keep each fix easy to follow. Keep unrelated changes in separate PRs. Before you start, check the [open PRs](https://github.com/KinWaiCheuk/nnAudio/pulls) for work on the same code.
+
 ## Test your change
 
 Run `pytest -ra` from `Installation`. Pytest runs shared cases on the CPU and each visible CUDA device. It lists CUDA-only cases as skipped when no GPU is visible. Install `librosa` and `pytest` alongside nnAudio's dependencies if needed.
