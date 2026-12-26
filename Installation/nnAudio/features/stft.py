@@ -11,6 +11,11 @@ class STFTBase(nn.Module):
     STFT and iSTFT share the same `inverse_stft` function
     """
 
+    def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
+        # Cached normalization belongs to the previous window.
+        self.w_sum = self.nonzero_indices = None
+        super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
+
     def inverse_stft(
         self, X, kernel_cos, kernel_sin, onesided=True, length=None, refresh_win=True
     ):
