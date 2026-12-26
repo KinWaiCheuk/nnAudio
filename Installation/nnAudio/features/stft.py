@@ -142,6 +142,12 @@ class STFT(STFTBase):
     verbose : bool
         If ``True``, it shows layer information. If ``False``, it suppresses all prints
 
+    kernel_norm : {None, 1, 2}
+        Normalize each complex STFT kernel at initialization by the L1 or L2
+        norm of the analysis window. The default (None) leaves the scale unchanged.
+        For reconstruction use this layer's ``inverse`` with ``iSTFT=True``.
+        Training or loading a checkpoint can change the kernel norms.
+
     Returns
     -------
     spectrogram : torch.tensor
@@ -172,6 +178,7 @@ class STFT(STFTBase):
         trainable=False,
         output_format="Complex",
         verbose=True,
+        kernel_norm=None,
     ):
 
         super().__init__()
@@ -225,6 +232,18 @@ class STFT(STFTBase):
         kernel_sin_inv = torch.cat((kernel_sin, -kernel_sin[1:stop].flip(0)), 0)
         kernel_cos_inv = torch.cat((kernel_cos, kernel_cos[1:stop].flip(0)), 0)
 
+        if kernel_norm is not None:
+            if kernel_norm not in (1, 2):
+                raise ValueError("kernel_norm must be None, 1 or 2")
+            # Each complex Fourier basis has unit magnitude at every sample.
+            scale = float(np.linalg.norm(window_mask, ord=kernel_norm))
+            if not np.isfinite(scale) or scale == 0:
+                raise ValueError("The window must have a finite, nonzero norm")
+            if iSTFT:
+                # Undo the analysis scaling without changing overlap-add weights.
+                kernel_sin_inv.mul_(scale)
+                kernel_cos_inv.mul_(scale)
+
         if iSTFT:
             self.register_buffer("kernel_sin_inv", kernel_sin_inv.unsqueeze(-1))
             self.register_buffer("kernel_cos_inv", kernel_cos_inv.unsqueeze(-1))
@@ -235,8 +254,9 @@ class STFT(STFTBase):
 
         # Applying window functions to the Fourier kernels
         window_mask = torch.tensor(window_mask)
-        wsin = kernel_sin * window_mask
-        wcos = kernel_cos * window_mask
+        analysis_window = window_mask if kernel_norm is None else window_mask / scale
+        wsin = kernel_sin * analysis_window
+        wcos = kernel_cos * analysis_window
 
         if self.trainable == False:
             self.register_buffer("wsin", wsin)
