@@ -212,11 +212,10 @@ class Combined_Frequency_Periodicity(nn.Module):
     def nonlinear_func(self, X, g, cutoff):
         cutoff = int(cutoff)
         if g != 0:
-            # clone: relu keeps its output for the backward pass, so zero a copy
-            X = torch.relu(X).clone()
-            X[:, :, :cutoff] = 0
-            X[:, :, -cutoff:] = 0
-            X = X.pow(g)
+            # Autograd needs relu's output, so don't zero the cutoff bins in place.
+            # Padding the other bins also avoids keeping a second copy for backward.
+            X = torch.relu(X[:, :, cutoff : X.shape[2] - cutoff]).pow(g)
+            X = nn.functional.pad(X, (cutoff, cutoff))
         else:  # when g=0, it converges to log
             X = torch.log(X.relu() + epsilon)
             X[:, :, :cutoff] = 0
@@ -460,11 +459,10 @@ class CFP(nn.Module):
     def nonlinear_func(self, X, g, cutoff):
         cutoff = int(cutoff)
         if g != 0:
-            # clone: relu keeps its output for the backward pass, so zero a copy
-            X = torch.relu(X).clone()
-            X[:, :, :cutoff] = 0
-            X[:, :, -cutoff:] = 0
-            X = X.pow(g)
+            # Autograd needs relu's output, so don't zero the cutoff bins in place.
+            # Padding the other bins also avoids keeping a second copy for backward.
+            X = torch.relu(X[:, :, cutoff : X.shape[2] - cutoff]).pow(g)
+            X = nn.functional.pad(X, (cutoff, cutoff))
         else:  # when g=0, it converges to log
             X = torch.log(X.relu() + epsilon)
             X[:, :, :cutoff] = 0
