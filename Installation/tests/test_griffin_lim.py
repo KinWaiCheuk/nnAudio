@@ -15,9 +15,11 @@ def example_y():
     return librosa.load(librosa.example("vibeace", hq=False), duration=3)[0]
 
 
-def spectral_convergence(y, S):
+def spectral_convergence(y, S, n_fft=n_fft, hop_length=hop_length, win_length=None):
     """||S - |STFT(y)||| / ||S||, the error measure Griffin-Lim minimises."""
-    S_hat = np.abs(librosa.stft(y, n_fft=n_fft, hop_length=hop_length))
+    S_hat = np.abs(
+        librosa.stft(y, n_fft=n_fft, hop_length=hop_length, win_length=win_length)
+    )
     assert S_hat.shape == S.shape
     return np.linalg.norm(S - S_hat) / np.linalg.norm(S)
 
@@ -91,3 +93,67 @@ def test_griffin_lim_uncentered(fft_size, n_iter, dtype, device):
     grad = S.grad.to(check_dtype)
     assert torch.isfinite(grad).all()
     assert grad[0].abs().max() > 0
+
+
+@pytest.mark.parametrize(
+    "fft_size,win_len,hop,expected_hop",
+    [
+        (1024, None, None, 256),
+        (2048, 400, None, 100),
+        (1024, 256, None, 64),
+        (1024, 512, None, 128),
+        (1024, 512, 256, 256),
+    ],
+)
+def test_griffin_lim_default_hop_length(fft_size, win_len, hop, expected_hop, device):
+    stft = STFT(
+        n_fft=fft_size, win_length=win_len, hop_length=hop, verbose=False
+    ).to(device)
+    gl = Griffin_Lim(
+        n_fft=fft_size, win_length=win_len, hop_length=hop, device=device
+    ).to(device)
+    assert gl.hop_length == expected_hop
+    assert gl.hop_length == stft.stride
+    assert isinstance(gl.hop_length, int)
+
+
+@pytest.mark.parametrize(
+    "fft_size,win_len,expected_hop",
+    [
+        (2048, 400, 100),  # win_length < n_fft // 4
+        (1024, 256, 64),   # win_length == n_fft // 4
+        (1024, 512, 128),  # n_fft // 4 < win_length < n_fft
+    ],
+)
+def test_griffin_lim_default_hop_length_reconstruction(
+    fft_size, win_len, expected_hop, example_y, device
+):
+    torch.manual_seed(0)
+    x = torch.tensor(example_y, dtype=torch.float32, device=device).unsqueeze(0)
+    stft = STFT(
+        n_fft=fft_size, win_length=win_len, output_format="Magnitude", verbose=False
+    ).to(device)
+    S = stft(x)
+
+    gl = Griffin_Lim(n_fft=fft_size, win_length=win_len, n_iter=32, device=device).to(
+        device
+    )
+    y = gl(S)
+
+    assert y.shape == (1, (S.size(-1) - 1) * expected_hop)
+    assert y.device == S.device == device
+    assert y.dtype == S.dtype == torch.float32
+    assert torch.isfinite(y).all()
+    S_np = S[0].to(device="cpu", dtype=torch.float32).numpy()
+    y_np = y[0].to(device="cpu", dtype=torch.float32).numpy()
+    y_ref = librosa.griffinlim(
+        S_np, n_iter=32, win_length=win_len, n_fft=fft_size, random_state=0
+    )
+    sc = spectral_convergence(
+        y_np, S_np, n_fft=fft_size, hop_length=expected_hop, win_length=win_len
+    )
+    sc_ref = spectral_convergence(
+        y_ref, S_np, n_fft=fft_size, hop_length=expected_hop, win_length=win_len
+    )
+    assert sc < 0.3
+    assert sc < 1.5 * sc_ref

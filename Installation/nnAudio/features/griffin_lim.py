@@ -23,7 +23,7 @@ class Griffin_Lim(nn.Module):
         The number of iterations for Griffin-Lim. The default value is ``32``
 
     hop_length : int
-        The hop (or stride) size. Default value is ``None`` which is equivalent to ``n_fft//4``.
+        The hop (or stride) size. Default value is ``None`` which is equivalent to ``win_length//4``.
         Please make sure the value is the same as the forward STFT.
 
     window : str
@@ -71,7 +71,7 @@ class Griffin_Lim(nn.Module):
         else:
             self.win_length = win_length
         if hop_length == None:
-            self.hop_length = n_fft // 4
+            self.hop_length = int(self.win_length // 4)
         else:
             self.hop_length = hop_length
 
