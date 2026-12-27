@@ -299,7 +299,7 @@ def hz_to_mel(frequencies, htk=False):
 
 
 def fft_frequencies(sr=22050, n_fft=2048):
-    """Alternative implementation of `np.fft.fftfreq`
+    """Return the non-negative bin centers of a real FFT.
     Parameters
     ----------
     sr : number > 0 [scalar]
@@ -308,8 +308,8 @@ def fft_frequencies(sr=22050, n_fft=2048):
         FFT window size
     Returns
     -------
-    freqs : np.ndarray [shape=(1 + n_fft/2,)]
-        Frequencies `(0, sr/n_fft, 2*sr/n_fft, ..., sr/2)`
+    freqs : np.ndarray [shape=(1 + n_fft//2,)]
+        Bin spacing is `sr / n_fft`. Only even FFT sizes include `sr / 2`.
     Examples
     --------
     >>> librosa.fft_frequencies(sr=22050, n_fft=16)
@@ -317,7 +317,7 @@ def fft_frequencies(sr=22050, n_fft=2048):
              5512.5  ,   6890.625,   8268.75 ,   9646.875,  11025.   ])
     """
 
-    return np.linspace(0, float(sr) / 2, int(1 + n_fft // 2), endpoint=True)
+    return np.fft.rfftfreq(int(n_fft), d=1.0 / float(sr))
 
 
 def mel_frequencies(n_mels=128, fmin=0.0, fmax=11025.0, htk=False):
