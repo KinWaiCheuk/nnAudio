@@ -158,9 +158,10 @@ class Combined_Frequency_Periodicity(nn.Module):
         # torch.stft has no half kernel on CPU: compute half input in float32
         out_dtype = x.dtype
         half = out_dtype in (torch.float16, torch.bfloat16)
-        h = self.h.float() if half else self.h
-        freq2logfreq = self.freq2logfreq_matrix.float() if half else self.freq2logfreq_matrix
-        quef2logfreq = self.quef2logfreq_matrix.float() if half else self.quef2logfreq_matrix
+        compute_dtype = torch.float32 if half else out_dtype
+        h = self.h.to(dtype=compute_dtype)
+        freq2logfreq = self.freq2logfreq_matrix.to(dtype=compute_dtype)
+        quef2logfreq = self.quef2logfreq_matrix.to(dtype=compute_dtype)
         if half:
             x = x.float()
         tfr0 = torch.stft(
@@ -407,9 +408,10 @@ class CFP(nn.Module):
         # torch.stft has no half kernel on CPU: compute half input in float32
         out_dtype = x.dtype
         half = out_dtype in (torch.float16, torch.bfloat16)
-        h = self.h.float() if half else self.h
-        freq2logfreq = self.freq2logfreq_matrix.float() if half else self.freq2logfreq_matrix
-        quef2logfreq = self.quef2logfreq_matrix.float() if half else self.quef2logfreq_matrix
+        compute_dtype = torch.float32 if half else out_dtype
+        h = self.h.to(dtype=compute_dtype)
+        freq2logfreq = self.freq2logfreq_matrix.to(dtype=compute_dtype)
+        quef2logfreq = self.quef2logfreq_matrix.to(dtype=compute_dtype)
         if half:
             x = x.float()
         tfr0 = torch.stft(
