@@ -41,6 +41,9 @@ class VQT(torch.nn.Module):
 
         super().__init__()
 
+        if fmax is not None:
+            n_bins = int(np.ceil(bins_per_octave * np.log2(fmax / fmin)))
+
         self.norm = norm
         self.hop_length = hop_length
         self.pad_mode = pad_mode

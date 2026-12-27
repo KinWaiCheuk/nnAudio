@@ -299,6 +299,9 @@ class CQT2010(nn.Module):
 
         super().__init__()
 
+        if fmax is not None:
+            n_bins = int(np.ceil(bins_per_octave * np.log2(fmax / fmin)))
+
         self.norm = (
             norm  # Now norm is used to normalize the final CQT result by dividing n_fft
         )
@@ -975,6 +978,9 @@ class CQT2010v2(nn.Module):
     ):
 
         super().__init__()
+
+        if fmax is not None:
+            n_bins = int(np.ceil(bins_per_octave * np.log2(fmax / fmin)))
 
         self.norm = (
             norm  # Now norm is used to normalize the final CQT result by dividing n_fft

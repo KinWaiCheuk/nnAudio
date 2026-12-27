@@ -337,6 +337,7 @@ def test_cqt_float_and_tuple_windows(device, cls):
     dict(n_bins=6),
     dict(n_bins=20, bins_per_octave=24),
     dict(n_bins=30),
+    dict(fmax=1500),
     dict(window="blackmanharris"),
     dict(filter_scale=0.5),
 ], ids=str)
