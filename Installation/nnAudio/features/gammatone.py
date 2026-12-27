@@ -185,7 +185,7 @@ class Gammatonegram(nn.Module):
 
         spec = self.stft(x, output_format="Magnitude") ** self.power
 
-        gammatonespec = torch.matmul(self.gammatone_basis, spec)
+        gammatonespec = torch.matmul(self.gammatone_basis.to(spec.dtype), spec)
         return gammatonespec
 
     def extra_repr(self) -> str:

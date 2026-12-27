@@ -1,22 +1,13 @@
 """Check odd/even reconstruction and inverse checkpoints on supported devices."""
 
-import sys
 from inspect import signature
 
 import numpy as np
 import pytest
 import torch
 
-sys.path.insert(0, "./")
 from nnAudio.features import STFT, iSTFT
 from nnAudio.utils import _TORCH_GTE_1_7
-
-
-@pytest.fixture(params=["cpu", "cuda:0"] if torch.cuda.is_available() else ["cpu"])
-def device(request, monkeypatch):
-    if request.param.startswith("cuda") and hasattr(torch.backends.cudnn, "allow_tf32"):
-        monkeypatch.setattr(torch.backends.cudnn, "allow_tf32", False)
-    return request.param
 
 
 @pytest.mark.parametrize("n_fft", [31, 32, 63, 64])
