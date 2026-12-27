@@ -1,3 +1,5 @@
+import warnings
+
 import torch
 import torch.nn as nn
 import numpy as np
@@ -51,6 +53,7 @@ class VQT(torch.nn.Module):
         self.sr = sr
         self.gamma = gamma
         self.basis_norm = basis_norm
+        self.window = window
 
         # It will be used to calculate filter_cutoff and creating CQT kernels
         Q = float(filter_scale)/(2**(1/bins_per_octave)-1)
@@ -129,33 +132,34 @@ class VQT(torch.nn.Module):
         self.register_buffer('lenghts', lenghts)
         
         
-        my_sr = self.sr
-        for i in range(self.n_octaves):
-            if i > 0:
-                my_sr /= 2          
-            
-            Q = float(self.filter_scale)/(2**(1/self.bins_per_octave)-1)
-
-            basis, self.n_fft, lengths, _ = create_cqt_kernels(Q,
-                                                               my_sr, 
-                                                               self.fmin_t * 2 ** -i,
-                                                               self.n_filters,
-                                                               self.bins_per_octave,
-                                                               norm=self.basis_norm,
-                                                               window=window,
-                                                               topbin_check=False,
-                                                               gamma=self.gamma)
-            
-            cqt_kernels_real = torch.tensor(basis.real.astype(np.float32)).unsqueeze(1)
-            cqt_kernels_imag = torch.tensor(basis.imag.astype(np.float32)).unsqueeze(1)
-            
+        self._kernel_sr = sr
+        for i, (real, imag) in enumerate(self._create_kernels()):
             if trainable:
-                self.register_parameter("cqt_kernels_real_{}".format(i), nn.Parameter(cqt_kernels_real))
-                self.register_parameter("cqt_kernels_imag_{}".format(i), nn.Parameter(cqt_kernels_imag))
+                self.register_parameter("cqt_kernels_real_{}".format(i), nn.Parameter(real))
+                self.register_parameter("cqt_kernels_imag_{}".format(i), nn.Parameter(imag))
             else:
-                self.register_buffer("cqt_kernels_real_{}".format(i), cqt_kernels_real)
-                self.register_buffer("cqt_kernels_imag_{}".format(i), cqt_kernels_imag)
-            
+                self.register_buffer("cqt_kernels_real_{}".format(i), real)
+                self.register_buffer("cqt_kernels_imag_{}".format(i), imag)
+
+    def _create_kernels(self):
+        """Create the real and imaginary kernels of each octave, top octave first."""
+        Q = float(self.filter_scale)/(2**(1/self.bins_per_octave)-1)
+        kernels = []
+        for i in range(self.n_octaves):
+            basis, self.n_fft, _, _ = create_cqt_kernels(Q,
+                                                         self._kernel_sr / 2 ** i,
+                                                         self.fmin_t * 2 ** -i,
+                                                         self.n_filters,
+                                                         self.bins_per_octave,
+                                                         norm=self.basis_norm,
+                                                         window=self.window,
+                                                         topbin_check=False,
+                                                         gamma=self.gamma)
+            kernels.append((
+                torch.tensor(basis.real.astype(np.float32)).unsqueeze(1),
+                torch.tensor(basis.imag.astype(np.float32)).unsqueeze(1),
+            ))
+        return kernels
 
     def _load_from_state_dict(self, state_dict, prefix, local_metadata, *args, **kwargs):
         # Older checkpoints can contain a filter and normalization lengths
@@ -169,6 +173,22 @@ class VQT(torch.nn.Module):
                         del state_dict[key]
                     else:
                         state_dict[key] = buffer
+        if self.downsample_factor > 1:
+            # Older versions built the kernels for the input rate, so their kernels
+            # are longer by the downsampling factor. Use the kernels of this layer.
+            replaced = False
+            for i, kernels in enumerate(self._create_kernels()):
+                for part, kernel in zip(("real", "imag"), kernels):
+                    key = "{}cqt_kernels_{}_{}".format(prefix, part, i)
+                    length = self.downsample_factor * kernel.shape[-1]
+                    if key in state_dict and state_dict[key].shape[-1] == length:
+                        state_dict[key] = kernel.to(state_dict[key])
+                        replaced = True
+            if replaced:
+                warnings.warn(
+                    "The checkpoint contains VQT kernels for the sampling rate before early "
+                    "downsampling. They are replaced, so the output of the layer changes."
+                )
         super()._load_from_state_dict(state_dict, prefix, local_metadata, *args, **kwargs)
 
     def forward(self, x, output_format=None, normalization_type='librosa'):
@@ -202,11 +222,13 @@ class VQT(torch.nn.Module):
 
         vqt = _cqt_octaves(x, self.hop_length, self.lowpass_filter, kernels)
         vqt = vqt[:,-self.n_bins:,:]    # Removing unwanted bottom bins
-        vqt = vqt * self.downsample_factor
+        # The response of an Lp normalized kernel depends on its length
+        if self.basis_norm:
+            vqt = vqt * self.downsample_factor ** (1 - 1 / self.basis_norm)
 
         # Normalize again to get same result as librosa
         if normalization_type == 'librosa':
-            vqt = vqt * torch.sqrt(self.lenghts.view(-1,1,1))
+            vqt = vqt * torch.sqrt(self.lenghts.view(-1,1,1) * self.downsample_factor)
         elif normalization_type == 'convolutional':
             pass
         elif normalization_type == 'wrap':
