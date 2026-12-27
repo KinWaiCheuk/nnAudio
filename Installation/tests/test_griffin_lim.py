@@ -2,19 +2,12 @@ import pytest
 import numpy as np
 import torch
 import librosa
-import sys
 
-sys.path.insert(0, "./")
 from nnAudio.features import STFT, Griffin_Lim
 
 n_fft = 1024
 hop_length = 256
 dtypes = [torch.float32, torch.float64, torch.float16, torch.bfloat16]
-
-
-@pytest.fixture(params=["cpu", "cuda:0"] if torch.cuda.is_available() else ["cpu"])
-def device(request):
-    return torch.device(request.param)
 
 
 @pytest.fixture(scope="module")
@@ -33,10 +26,10 @@ def spectral_convergence(y, S):
 @pytest.mark.parametrize("batch", [1, 3])
 def test_griffin_lim_reconstruction(batch, dtype, example_y, device):
     cuda_bfloat16 = device.type == "cuda" and dtype == torch.bfloat16
-    if cuda_bfloat16 and not (
-        hasattr(torch.cuda, "is_bf16_supported") and torch.cuda.is_bf16_supported()
-    ):
-        pytest.skip("CUDA bfloat16 support is required for the forward STFT")
+    if cuda_bfloat16:
+        with torch.cuda.device(device):
+            if not (hasattr(torch.cuda, "is_bf16_supported") and torch.cuda.is_bf16_supported()):
+                pytest.skip("CUDA bfloat16 support is required for the forward STFT")
 
     # PyTorch 1.11 and 1.12 lack CUDA bfloat16 reflection padding in STFT.
     pad_mode = "constant" if cuda_bfloat16 else "reflect"
