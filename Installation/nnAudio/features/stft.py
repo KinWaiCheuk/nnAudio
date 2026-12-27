@@ -14,6 +14,12 @@ class STFTBase(nn.Module):
     def inverse_stft(
         self, X, kernel_cos, kernel_sin, onesided=True, length=None, refresh_win=True
     ):
+        # older PyTorch has no CPU half kernel for conv2d and fold: compute half input in float32
+        if X.device.type == "cpu" and X.dtype in (torch.float16, torch.bfloat16):
+            return self.inverse_stft(
+                X.float(), kernel_cos, kernel_sin, onesided, length, refresh_win
+            ).to(X.dtype)
+
         # If the input spectrogram contains only half of the n_fft
         # Use extend_fbins function to get back another half
         if onesided:
@@ -23,12 +29,12 @@ class STFTBase(nn.Module):
         # broadcast dimensions to support 2D convolution
         X_real_bc = X_real.unsqueeze(1)
         X_imag_bc = X_imag.unsqueeze(1)
-        a1 = conv2d(X_real_bc, kernel_cos, stride=(1, 1))
-        b2 = conv2d(X_imag_bc, kernel_sin, stride=(1, 1))
+        a1 = conv2d(X_real_bc, kernel_cos.to(X.dtype), stride=(1, 1))
+        b2 = conv2d(X_imag_bc, kernel_sin.to(X.dtype), stride=(1, 1))
         # compute real and imag part. signal lies in the real part
         real = a1 - b2
         # Only the original window taps should participate in training.
-        window_mask = self.window_mask
+        window_mask = self.window_mask.to(X.dtype)
         padding = self.n_fft - window_mask.shape[1]
         if padding:
             left = padding // 2
@@ -43,7 +49,13 @@ class STFTBase(nn.Module):
 
         # A trainable window needs its current values and a fresh autograd graph.
         cacheable = not self.window_mask.requires_grad
-        if cacheable and not refresh_win and getattr(self, "w_sum", None) is not None:
+        if (
+            cacheable
+            and not refresh_win
+            and getattr(self, "w_sum", None) is not None
+            and self.w_sum.dtype == real.dtype
+            and self.w_sum.device == real.device
+        ):
             w_sum, nonzero = self.w_sum, self.nonzero_indices
         else:
             w_sum = torch_window_sumsquare(

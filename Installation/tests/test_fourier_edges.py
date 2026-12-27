@@ -100,3 +100,52 @@ def test_invalid_stft_inputs(device):
         layer.inverse(torch.zeros(1, 17, 10, 2).to(device))
     with pytest.raises(AssertionError, match="complex"):
         iSTFT(n_fft=32, verbose=False).to(device)(torch.zeros(1, 17, 10).to(device))
+
+
+@pytest.mark.parametrize("dtype", [torch.float64, torch.float16, torch.bfloat16])
+@pytest.mark.parametrize("standalone", [False, True])
+def test_inverse_input_dtypes_on_default_layer(device, dtype, standalone):
+    options = dict(n_fft=64, win_length=40, hop_length=16, verbose=False)
+    stft = STFT(**options, iSTFT=not standalone).to(device)
+    inverse = iSTFT(**options).to(device) if standalone else stft.inverse
+
+    x = torch.randn(2, 256, dtype=dtype, device=device)
+    spectrum = stft(x, output_format="Complex")
+    if dtype == torch.float64:
+        spectrum = spectrum.detach().requires_grad_()
+    restored = inverse(spectrum, onesided=True, length=x.shape[-1])
+
+    assert restored.dtype == dtype and restored.device == device
+    assert restored.shape == x.shape
+    tol = 1e-5 if dtype == torch.float64 else (3e-3 if dtype == torch.float16 else 2e-2)
+    assert torch.allclose(restored.float(), x.float(), atol=tol, rtol=tol)
+    if dtype == torch.float64:
+        restored.square().mean().backward()
+        assert spectrum.grad is not None
+        assert spectrum.grad.dtype == torch.float64
+        assert torch.isfinite(spectrum.grad).all() and spectrum.grad.abs().max() > 0
+
+
+def test_inverse_cached_normalization_across_dtypes(device):
+    options = dict(n_fft=64, hop_length=16, verbose=False)
+    stft = STFT(**options).to(device)
+    inverse = iSTFT(**options, refresh_win=False).to(device)
+
+    x32 = torch.randn(1, 256, dtype=torch.float32, device=device)
+    y32 = inverse(stft(x32, output_format="Complex"), onesided=True, length=256)
+    assert y32.dtype == torch.float32 and torch.allclose(y32, x32, atol=1e-5)
+
+    x64 = x32.double()
+    y64 = inverse(stft(x64, output_format="Complex"), onesided=True, length=256)
+    assert y64.dtype == torch.float64 and torch.allclose(y64.float(), x32, atol=1e-5)
+
+    trainable = iSTFT(
+        **options, trainable_kernels=True, trainable_window=True
+    ).to(device)
+    spectrum = stft(x64, output_format="Complex").detach().requires_grad_()
+    out = trainable(spectrum, onesided=True, length=256)
+    assert out.dtype == torch.float64
+    out.square().mean().backward()
+    for tensor in (spectrum, trainable.kernel_cos, trainable.kernel_sin, trainable.window_mask):
+        assert tensor.grad is not None and torch.isfinite(tensor.grad).all()
+        assert tensor.grad.abs().max() > 0
