@@ -286,3 +286,22 @@ def test_cqt_2010_octave_hop_alignment(hop, device, cls):
     expected = reference[:, :, (center + shift) // 256]
     assert actual[:, :, frame].shape == expected.shape
     assert torch.allclose(actual[:, :, frame], expected, rtol=1e-4, atol=1e-5)
+
+
+@pytest.mark.parametrize("normalization_type", ["librosa", "wrap"])
+@pytest.mark.parametrize("basis_norm", [1, 2])
+@pytest.mark.parametrize("cls", [CQT2010, CQT2010v2])
+def test_cqt2010_early_downsampling_magnitude(device, cls, basis_norm, normalization_type):
+    # 220 Hz is 33 semitones above the default fmin of 32.7 Hz.
+    x = torch.sin(2 * np.pi * 220 / 22050 * torch.arange(44100)).to(device)
+    options = dict(sr=22050, n_bins=48, basis_norm=basis_norm, verbose=False)
+    layer = cls(**options).to(device)
+    assert layer.downsample_factor > 1
+    actual = layer(x, normalization_type=normalization_type)[0, 33]
+    reference = cls(earlydownsample=False, **options).to(device)
+    expected = reference(x, normalization_type=normalization_type)[0, 33]
+    frame = len(expected) // 2
+    assert torch.allclose(actual[frame], expected[frame], rtol=1e-2)
+    if basis_norm == 1 and normalization_type == "wrap":
+        # "wrap" returns the amplitude of the sinusoid.
+        assert abs(actual[frame].item() - 1) < 1e-2
