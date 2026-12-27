@@ -353,9 +353,8 @@ class CQT2010(nn.Module):
             # Calculate the top bin frequency
             fmax_t = self.fmin_t * 2 ** ((remainder - 1) / bins_per_octave)
 
-        self.fmin_t = fmax_t / 2 ** (
-            1 - 1 / bins_per_octave
-        )  # Adjusting the top minium bins
+        # Adjusting the top minium bins
+        self.fmin_t = fmax_t / 2 ** ((n_filters - 1) / bins_per_octave)
         if fmax_t > sr / 2:
             raise ValueError(
                 "The top bin {}Hz has exceeded the Nyquist frequency, \
@@ -1037,9 +1036,8 @@ class CQT2010v2(nn.Module):
             # Calculate the top bin frequency
             fmax_t = self.fmin_t * 2 ** ((remainder - 1) / bins_per_octave)
 
-        self.fmin_t = fmax_t / 2 ** (
-            1 - 1 / bins_per_octave
-        )  # Adjusting the top minium bins
+        # Adjusting the top minium bins
+        self.fmin_t = fmax_t / 2 ** ((n_filters - 1) / bins_per_octave)
         if fmax_t > sr / 2:
             raise ValueError(
                 "The top bin {}Hz has exceeded the Nyquist frequency, \

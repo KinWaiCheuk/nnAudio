@@ -329,3 +329,29 @@ def test_cqt_float_and_tuple_windows(device, cls):
     # A float is the beta of a Kaiser window.
     assert torch.allclose(actual, kaiser)
     assert not torch.allclose(tukey, kaiser)
+
+
+@pytest.mark.parametrize("sr", [22050, 44100])
+@pytest.mark.parametrize("options", [
+    dict(),
+    dict(n_bins=6),
+    dict(n_bins=20, bins_per_octave=24),
+    dict(n_bins=30),
+    dict(window="blackmanharris"),
+    dict(filter_scale=0.5),
+], ids=str)
+@pytest.mark.parametrize("cls", [CQT2010, CQT2010v2, VQT])
+def test_cqt_options_match_cqt1992v2(device, cls, options, sr):
+    # Every option must have the same effect as in CQT1992v2.
+    options = dict(dict(sr=sr, fmin=110, n_bins=48, verbose=False), **options)
+    reference = CQT1992v2(**options).to(device)
+    layer = cls(**options).to(device)
+    t = torch.arange(2 * sr, dtype=torch.float64) / sr
+    n_bins = len(reference.frequencies)
+    for i in (0, n_bins // 2, n_bins - 1):
+        x = torch.sin(2 * np.pi * reference.frequencies[i] * t).float().to(device)
+        actual, expected = layer(x), reference(x)
+        assert actual.shape == expected.shape
+        frame = expected.shape[-1] // 2
+        assert actual[0, :, frame].argmax() == i
+        assert torch.allclose(actual[0, i, frame], expected[0, i, frame], rtol=1e-2)
