@@ -64,7 +64,7 @@ def test_vqt_gamma_zero_uneven_hop(hop, length, device):
     assert torch.allclose(actual, CQT2010v2(**options).to(device)(x))
 
 
-def test_odd_hop_releases_windows_before_next_octave(monkeypatch):
+def test_odd_hop_releases_windows_before_next_octave(monkeypatch, device):
     import weakref
     from nnAudio.features.cqt import _odd_hop_octaves
 
@@ -76,12 +76,13 @@ def test_odd_hop_releases_windows_before_next_octave(monkeypatch):
         return linear(x, weight)
 
     monkeypatch.setattr(torch.nn.functional, "linear", track_windows)
-    x = torch.arange(9, dtype=torch.float32).view(1, 1, -1)
-    lowpass = torch.tensor([[[1., 0.]]])
-    kernel = torch.tensor([[[0., 1.]]])
+    x = torch.arange(9, dtype=torch.float32, device=device).view(1, 1, -1)
+    lowpass = torch.tensor([[[1., 0.]]], device=device)
+    kernel = torch.tensor([[[0., 1.]]], device=device)
     padding = torch.nn.ConstantPad1d(1, 0)
     octaves = _odd_hop_octaves(x, 3, lowpass, [(kernel, kernel, padding)] * 2)
     first = next(octaves)
+    assert first.device == device
     assert first[0, 0, :, 0].tolist() == [0., 3., 6., 0.]
     assert windows and all(ref() is None for ref in windows)
 
