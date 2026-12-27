@@ -64,11 +64,60 @@ def test_vqt_gamma_zero_uneven_hop(hop, length, device):
     assert torch.allclose(actual, CQT2010v2(**options).to(device)(x))
 
 
+@pytest.mark.parametrize("normalization_type", ["librosa", "wrap"])
+@pytest.mark.parametrize("rate, n_bins", [(44100, 84), (22050, 48)])
+def test_vqt_early_downsampling(device, rate, n_bins, normalization_type):
+    # 440 Hz is 45 semitones above the default fmin of 32.7 Hz.
+    x = torch.sin(2 * np.pi * 440 / rate * torch.arange(2 * rate)).to(device)
+    options = dict(sr=rate, n_bins=n_bins, verbose=False)
+    layer = VQT(**options).to(device)
+    assert layer.downsample_factor > 1
+    actual = layer(x, normalization_type=normalization_type)[0]
+    reference = VQT(earlydownsample=False, **options).to(device)
+    expected = reference(x, normalization_type=normalization_type)[0]
+    frame = actual.shape[-1] // 2
+    assert actual[:, frame].argmax() == 45
+    assert torch.allclose(actual[45, frame], expected[45, frame], rtol=1e-2)
+
+
+def input_rate_kernels(**options):
+    """Return the kernels that older versions used even with early downsampling."""
+    state = VQT(earlydownsample=False, **options).state_dict()
+    return {name: value for name, value in state.items() if name.startswith("cqt_kernels")}
+
+
+@pytest.mark.parametrize("trainable", [False, True])
+def test_vqt_load_input_rate_kernels(device, trainable):
+    options = dict(sr=44100, trainable=trainable, verbose=False)
+    layer = VQT(**options).to(device)
+    expected = {name: value.clone() for name, value in layer.state_dict().items()}
+    old = VQT(**options).state_dict()
+    old.update(input_rate_kernels(**options))
+    # The result must not depend on the checkpoint that was loaded before.
+    layer.load_state_dict({name: torch.zeros_like(value) for name, value in expected.items()})
+    with pytest.warns(UserWarning, match="early downsampling"):
+        layer.load_state_dict(old)
+    for name, value in layer.state_dict().items():
+        assert value.device == device and torch.equal(value, expected[name]), name
+
+
+@pytest.mark.parametrize("sr, hop", [(44100, 512), (22050, 441)])
+def test_vqt_load_plain_dict_keeps_kernels(device, sr, hop):
+    # A plain dict has no version. Only kernels for the input rate may be replaced.
+    layer = VQT(sr=sr, hop_length=hop, n_bins=36, trainable=True, verbose=False).to(device)
+    state = {name: value / 2 if name.startswith("cqt_kernels") else value
+             for name, value in layer.state_dict().items()}
+    layer.load_state_dict(state)
+    for name, parameter in layer.named_parameters():
+        assert torch.equal(parameter, state[name]), name
+
+
 @pytest.mark.parametrize("hop", [96, 441])
 def test_vqt_legacy_early_downsampling(hop, device):
     # Both hops used to select the same factor (16) and buffers as hop 512.
     options = dict(n_bins=36, pad_mode="constant", verbose=False)
     legacy = VQT(hop_length=512, **options).state_dict()
+    legacy.update(input_rate_kernels(hop_length=512, **options))
     legacy._metadata[""]["version"] = 1
     layer = VQT(hop_length=hop, **options).to(device)
     x = torch.randn(4096, generator=torch.Generator().manual_seed(141)).to(device)

@@ -92,9 +92,6 @@ def test_cqt_tone_phase(device, cls, output_format):
         assert torch.allclose(amplitude, torch.full_like(amplitude, np.sqrt(270) / 2), rtol=1e-3)
         value = value / amplitude
     expected = torch.tensor([np.cos(0.4), np.sin(0.4)], dtype=x.dtype).to(device).expand_as(value)
-    known_case = cls is CQT2010 or (cls is CQT1992 and output_format == "Phase")
-    if known_case and torch.allclose(value, expected * x.new_tensor([1, -1]), atol=1e-4):
-        pytest.xfail("PR #165: legacy CQT returns the conjugate phase")
     assert torch.allclose(value, expected, atol=1e-4)
 
 
@@ -289,3 +286,73 @@ def test_cqt_2010_octave_hop_alignment(hop, device, cls):
     expected = reference[:, :, (center + shift) // 256]
     assert actual[:, :, frame].shape == expected.shape
     assert torch.allclose(actual[:, :, frame], expected, rtol=1e-4, atol=1e-5)
+
+
+@pytest.mark.parametrize("normalization_type", ["librosa", "wrap"])
+@pytest.mark.parametrize("basis_norm", [1, 2])
+@pytest.mark.parametrize("cls", [CQT2010, CQT2010v2])
+def test_cqt2010_early_downsampling_magnitude(device, cls, basis_norm, normalization_type):
+    # 220 Hz is 33 semitones above the default fmin of 32.7 Hz.
+    x = torch.sin(2 * np.pi * 220 / 22050 * torch.arange(44100)).to(device)
+    options = dict(sr=22050, n_bins=48, basis_norm=basis_norm, verbose=False)
+    layer = cls(**options).to(device)
+    assert layer.downsample_factor > 1
+    actual = layer(x, normalization_type=normalization_type)[0, 33]
+    reference = cls(earlydownsample=False, **options).to(device)
+    expected = reference(x, normalization_type=normalization_type)[0, 33]
+    frame = len(expected) // 2
+    assert torch.allclose(actual[frame], expected[frame], rtol=1e-2)
+    if basis_norm == 1 and normalization_type == "wrap":
+        # "wrap" returns the amplitude of the sinusoid.
+        assert abs(actual[frame].item() - 1) < 1e-2
+
+
+@pytest.mark.parametrize("cls", [CQT2010, CQT2010v2, VQT])
+def test_octave_layers_apply_window(device, cls):
+    x = torch.sin(2 * np.pi * 2489 / 22050 * torch.arange(44100)).to(device)
+    options = dict(window="blackmanharris", verbose=False)
+    actual = cls(**options).to(device)(x)
+    # CQT1992v2 applies the window. Both use the same kernels in the top octave.
+    expected = CQT1992v2(**options).to(device)(x)
+    frame = actual.shape[-1] // 2
+    assert torch.allclose(actual[0, 72:, frame], expected[0, 72:, frame], rtol=1e-3, atol=1e-4)
+
+
+@pytest.mark.parametrize("cls", [CQT1992v2, CQT2010, CQT2010v2, VQT])
+def test_cqt_float_and_tuple_windows(device, cls):
+    x = torch.randn(22050).to(device)
+    with pytest.warns(UserWarning, match="Tuple windows"):
+        kaiser = cls(window=("kaiser", 8.0), verbose=False).to(device)(x)
+        tukey = cls(window=("tukey", 0.5), verbose=False).to(device)(x)
+    with pytest.warns(UserWarning, match="Kaiser window"):
+        actual = cls(window=8.0, verbose=False).to(device)(x)
+    # A float is the beta of a Kaiser window.
+    assert torch.allclose(actual, kaiser)
+    assert not torch.allclose(tukey, kaiser)
+
+
+@pytest.mark.parametrize("sr", [22050, 44100])
+@pytest.mark.parametrize("options", [
+    dict(),
+    dict(n_bins=6),
+    dict(n_bins=20, bins_per_octave=24),
+    dict(n_bins=30),
+    dict(fmax=1500),
+    dict(window="blackmanharris"),
+    dict(filter_scale=0.5),
+], ids=str)
+@pytest.mark.parametrize("cls", [CQT2010, CQT2010v2, VQT])
+def test_cqt_options_match_cqt1992v2(device, cls, options, sr):
+    # Every option must have the same effect as in CQT1992v2.
+    options = dict(dict(sr=sr, fmin=110, n_bins=48, verbose=False), **options)
+    reference = CQT1992v2(**options).to(device)
+    layer = cls(**options).to(device)
+    t = torch.arange(2 * sr, dtype=torch.float64) / sr
+    n_bins = len(reference.frequencies)
+    for i in (0, n_bins // 2, n_bins - 1):
+        x = torch.sin(2 * np.pi * reference.frequencies[i] * t).float().to(device)
+        actual, expected = layer(x), reference(x)
+        assert actual.shape == expected.shape
+        frame = expected.shape[-1] // 2
+        assert actual[0, :, frame].argmax() == i
+        assert torch.allclose(actual[0, i, frame], expected[0, i, frame], rtol=1e-2)
