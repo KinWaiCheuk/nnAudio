@@ -142,6 +142,7 @@ class VQT(torch.nn.Module):
                                                                self.n_filters,
                                                                self.bins_per_octave,
                                                                norm=self.basis_norm,
+                                                               window=window,
                                                                topbin_check=False,
                                                                gamma=self.gamma)
             

@@ -407,6 +407,7 @@ class CQT2010(nn.Module):
             n_filters,
             bins_per_octave,
             norm=basis_norm,
+            window=window,
             topbin_check=False,
         )
 
@@ -1088,6 +1089,7 @@ class CQT2010v2(nn.Module):
             n_filters,
             bins_per_octave,
             norm=basis_norm,
+            window=window,
             topbin_check=False,
         )
         # For normalization in the end

@@ -305,3 +305,27 @@ def test_cqt2010_early_downsampling_magnitude(device, cls, basis_norm, normaliza
     if basis_norm == 1 and normalization_type == "wrap":
         # "wrap" returns the amplitude of the sinusoid.
         assert abs(actual[frame].item() - 1) < 1e-2
+
+
+@pytest.mark.parametrize("cls", [CQT2010, CQT2010v2, VQT])
+def test_octave_layers_apply_window(device, cls):
+    x = torch.sin(2 * np.pi * 2489 / 22050 * torch.arange(44100)).to(device)
+    options = dict(window="blackmanharris", verbose=False)
+    actual = cls(**options).to(device)(x)
+    # CQT1992v2 applies the window. Both use the same kernels in the top octave.
+    expected = CQT1992v2(**options).to(device)(x)
+    frame = actual.shape[-1] // 2
+    assert torch.allclose(actual[0, 72:, frame], expected[0, 72:, frame], rtol=1e-3, atol=1e-4)
+
+
+@pytest.mark.parametrize("cls", [CQT1992v2, CQT2010, CQT2010v2, VQT])
+def test_cqt_float_and_tuple_windows(device, cls):
+    x = torch.randn(22050).to(device)
+    with pytest.warns(UserWarning, match="Tuple windows"):
+        kaiser = cls(window=("kaiser", 8.0), verbose=False).to(device)(x)
+        tukey = cls(window=("tukey", 0.5), verbose=False).to(device)(x)
+    with pytest.warns(UserWarning, match="Kaiser window"):
+        actual = cls(window=8.0, verbose=False).to(device)(x)
+    # A float is the beta of a Kaiser window.
+    assert torch.allclose(actual, kaiser)
+    assert not torch.allclose(tukey, kaiser)
