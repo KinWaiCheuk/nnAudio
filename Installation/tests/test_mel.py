@@ -27,6 +27,20 @@ def test_mfcc(device):
     assert np.allclose(X.cpu(), X_librosa, rtol=1e-3, atol=1e-2)
 
 
+def test_mfcc_without_dct_norm(device):
+    x = example_y
+    mfcc = MFCC(sr=example_sr, norm=None).to(device)
+    X = mfcc(torch.tensor(x, device=device).unsqueeze(0)).squeeze()
+    X_librosa = librosa.feature.mfcc(y=x, sr=example_sr, norm=None)
+    assert np.allclose(X.cpu(), X_librosa, rtol=1e-3, atol=1e-1)
+
+
+@pytest.mark.parametrize("norm", ["forward", "orhto"])
+def test_mfcc_unsupported_norm(device, norm):
+    with pytest.raises(ValueError, match="norm"):
+        MFCC(sr=example_sr, norm=norm).to(device)
+
+
 @pytest.mark.parametrize("cls", [MelSpectrogram, Gammatonegram])
 @pytest.mark.parametrize("power", [1.0, 2.0])
 def test_filterbank_projection(device, cls, power):

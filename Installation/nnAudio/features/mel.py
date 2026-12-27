@@ -221,8 +221,9 @@ class MFCC(nn.Module):
     n_mfcc : int
         The number of Mel-frequency cepstral coefficients
 
-    norm : string
-        The default value is 'ortho'. Normalization for DCT basis
+    norm : string or None
+        Normalization for DCT basis. Either 'ortho' (default) for the orthonormal DCT or
+        None for the unnormalized DCT. Other values raise ``ValueError``.
 
     **kwargs
         Other arguments for Melspectrogram such as n_fft, n_mels, hop_length, and window
@@ -250,8 +251,11 @@ class MFCC(nn.Module):
         **kwargs
     ):
         super().__init__()
+        if norm not in ("ortho", None):
+            raise ValueError(f"norm must be 'ortho' or None, got {norm!r}")
         self.melspec_layer = MelSpectrogram(sr=sr, verbose=verbose, **kwargs)
         self.m_mfcc = n_mfcc
+        self.norm = norm
 
         # attributes that will be used for _power_to_db
         if amin <= 0:
@@ -329,7 +333,7 @@ class MFCC(nn.Module):
 
         x = self.melspec_layer(x)
         x = self._power_to_db(x)
-        x = self._dct(x, norm="ortho")[:, : self.m_mfcc, :]
+        x = self._dct(x, norm=self.norm)[:, : self.m_mfcc, :]
         return x
 
     def extra_repr(self) -> str:
