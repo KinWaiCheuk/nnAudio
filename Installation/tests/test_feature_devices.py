@@ -104,6 +104,29 @@ def test_gradient_with_silence(device, cls, options, bins):
         assert torch.isfinite(second).all()
 
 
+@pytest.mark.skipif(not hasattr(torch, "func"), reason="torch.func needs PyTorch 2.0")
+@pytest.mark.parametrize("cls,options,bins", FEATURES)
+def test_forward_gradient_with_silence(device, cls, options, bins):
+    if cls in (CFP, Combined_Frequency_Periodicity):
+        pytest.skip("CFP's root compression has no finite forward gradient, even for noise")
+    if cls is STFT:
+        options = dict(options, output_format="Magnitude")
+    layer = cls(**options).to(device)
+    wave = torch.randn(2, 4096).to(device)
+    wave[0, 2048:] = 0
+    wave[1] = 0
+
+    def loss(wave):
+        return sum((value - 1).square().mean() for value in outputs(layer(wave)))
+
+    direction = torch.randn_like(wave)
+    value, slope = torch.func.jvp(loss, (wave,), (direction,))
+    assert torch.equal(value, loss(wave))
+    grad = torch.func.grad(loss)(wave)
+    assert torch.isfinite(slope)
+    torch.testing.assert_close(slope, (grad * direction).sum(), rtol=1e-3, atol=1e-5)
+
+
 @pytest.mark.parametrize("cls,options,bins", FEATURES)
 def test_checkpoint_and_precision(device, cls, options, bins):
     # Load a CPU checkpoint into the target, then change the dtype and move back.
