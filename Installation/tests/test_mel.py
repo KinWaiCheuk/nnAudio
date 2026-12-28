@@ -20,6 +20,14 @@ def test_mel_spectrogram(n_fft, win_length, device):
     assert np.allclose(X.cpu(), X_librosa, rtol=1e-3, atol=1e-3)
 
 
+def test_mel_spectrogram_slaney_norm(device):
+    x = example_y
+    melspec = MelSpectrogram(norm="slaney", verbose=False).to(device)
+    X = melspec(torch.tensor(x, device=device).unsqueeze(0)).squeeze()
+    X_librosa = librosa.feature.melspectrogram(y=x, norm="slaney")
+    assert np.allclose(X.cpu(), X_librosa, rtol=1e-3, atol=1e-3)
+
+
 @pytest.mark.parametrize("cls, options, message", [
     (MelSpectrogram, {"norm": 2}, "Unsupported norm"),
     (MFCC, {"amin": 0}, "amin must be strictly positive"),
