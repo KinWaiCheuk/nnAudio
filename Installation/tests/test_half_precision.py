@@ -84,6 +84,18 @@ def test_mfcc_half(device, dtype, amplitude, tolerance, pad_mode):
     assert relative_error(out, ref) < tolerance
 
 
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
+def test_mfcc_half_silence(device, dtype):
+    silence = torch.zeros(1, 8192, device=device)
+    layer = MFCC(sr=sr, pad_mode="constant", verbose=False).to(device)
+    ref = layer(silence)
+    out = layer.to(dtype)(silence.to(dtype))
+    assert out.device == device and out.dtype == dtype
+    assert torch.isfinite(out.float()).all()
+    assert relative_error(out, ref) < 0.01
+    assert torch.equal(layer.float()(silence), ref)
+
+
 # CFP computes in float32, so it must match float32 on the same half-rounded input and buffers
 cfp_tolerance = {torch.float16: 1e-3, torch.bfloat16: 8e-3}
 

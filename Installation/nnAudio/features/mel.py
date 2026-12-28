@@ -263,11 +263,23 @@ class MFCC(nn.Module):
         self.top_db = top_db
         self.n_mfcc = n_mfcc
 
+    def _apply(self, fn, *args, **kwargs):
+        # float16 rounds the default amin to 0, so keep both values as they were
+        amin, ref = self.amin, self.ref
+        super()._apply(fn, *args, **kwargs)
+        if self.amin.dtype in (torch.float16, torch.bfloat16):
+            self.amin = amin.to(self.amin.device)
+            self.ref = ref.to(self.ref.device)
+        return self
+
     def _power_to_db(self, S):
         """
         Refer to https://librosa.github.io/librosa/_modules/librosa/core/spectrum.html#power_to_db
         for the original implmentation.
         """
+
+        if S.dtype in (torch.float16, torch.bfloat16):
+            return self._power_to_db(S.float()).to(S.dtype)
 
         amin, ref = self.amin.to(S.dtype), self.ref.to(S.dtype)
         log_spec = 10.0 * torch.log10(torch.max(S, amin))
