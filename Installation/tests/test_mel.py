@@ -4,6 +4,7 @@ import pytest
 import torch
 
 from nnAudio.features import Gammatonegram, MelSpectrogram, MFCC
+from nnAudio.librosa_functions import ParameterError
 from parameters import mel_win_parameters
 
 # librosa example audio for testing
@@ -17,6 +18,15 @@ def test_mel_spectrogram(n_fft, win_length, device):
     X = melspec(torch.tensor(x, device=device).unsqueeze(0)).squeeze()
     X_librosa = librosa.feature.melspectrogram(y=x, n_fft=n_fft, win_length=win_length, hop_length=512)
     assert np.allclose(X.cpu(), X_librosa, rtol=1e-3, atol=1e-3)
+
+
+@pytest.mark.parametrize("cls, options, message", [
+    (MelSpectrogram, {"norm": 2}, "Unsupported norm"),
+    (MFCC, {"amin": 0}, "amin must be strictly positive"),
+])
+def test_invalid_parameters(device, cls, options, message):
+    with pytest.raises(ParameterError, match=message):
+        cls(**options, verbose=False).to(device)
 
 
 def test_mfcc(device):

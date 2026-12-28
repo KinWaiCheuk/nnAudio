@@ -7,6 +7,11 @@ To make sure nnAudio would not become broken when updating librosa
 import numpy as np
 import warnings
 
+
+class ParameterError(ValueError):
+    """Raised for an invalid parameter, like librosa's ``ParameterError``."""
+
+
 ### ----------------Functions for generating kenral for Mel Spectrogram------------ ###
 # This code is equalvant to from librosa.filters import mel
 # By doing so, we can run nnAudio without installing librosa
