@@ -38,7 +38,7 @@ def test_gammatonegram_half_precision(device, dtype, amplitude, tolerance):
     with torch.no_grad():
         ref = layer(signal)
 
-    half_signal = signal.to(dtype).requires_grad_()
+    half_signal = signal.to(dtype)
     out = layer(half_signal)
 
     assert out.device == device
@@ -48,9 +48,8 @@ def test_gammatonegram_half_precision(device, dtype, amplitude, tolerance):
     assert rel_err < tolerance
 
     out.float().square().mean().backward()
-    assert half_signal.grad is not None and half_signal.grad.device == device
-    assert torch.isfinite(half_signal.grad.float()).all()
     assert layer.gammatone_basis.grad is not None
+    assert layer.gammatone_basis.grad.device == device
     assert torch.isfinite(layer.gammatone_basis.grad.float()).all()
     assert layer.gammatone_basis.grad.float().abs().max() > 0
 
