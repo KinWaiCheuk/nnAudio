@@ -182,6 +182,9 @@ class Gammatonegram(nn.Module):
             It will be automatically broadcast to the right shape
         """
         x = broadcast_dim(x)
+        # older PyTorch has no CPU half kernel for matmul: compute half input in float32
+        if x.device.type == "cpu" and x.dtype in (torch.float16, torch.bfloat16):
+            return self.forward(x.float()).to(x.dtype)
 
         spec = self.stft(x, output_format="Magnitude") ** self.power
 
