@@ -109,7 +109,7 @@ def test_inverse_input_dtypes_on_default_layer(device, dtype, standalone):
     stft = STFT(**options, iSTFT=not standalone).to(device)
     inverse = iSTFT(**options).to(device) if standalone else stft.inverse
 
-    x = torch.randn(2, 256, dtype=dtype, device=device)
+    x = torch.randn(2, 256, device=device).to(dtype)
     spectrum = stft(x, output_format="Complex")
     if dtype == torch.float64:
         spectrum = spectrum.detach().requires_grad_()
