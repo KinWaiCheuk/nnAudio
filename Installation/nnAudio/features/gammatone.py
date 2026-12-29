@@ -184,12 +184,16 @@ class Gammatonegram(nn.Module):
         x = broadcast_dim(x)
         # older PyTorch has no CPU half kernel for matmul: compute half input in float32
         if x.device.type == "cpu" and x.dtype in (torch.float16, torch.bfloat16):
-            return self.forward(x.float()).to(x.dtype)
+            if hasattr(torch, "autocast"):
+                with torch.autocast("cpu", enabled=False):
+                    return self._gammatonegram(x.float()).to(x.dtype)
+            return self._gammatonegram(x.float()).to(x.dtype)
 
+        return self._gammatonegram(x)
+
+    def _gammatonegram(self, x):
         spec = self.stft(x, output_format="Magnitude") ** self.power
-
-        gammatonespec = torch.matmul(self.gammatone_basis.to(spec.dtype), spec)
-        return gammatonespec
+        return torch.matmul(self.gammatone_basis.to(spec.dtype), spec)
 
     def extra_repr(self) -> str:
         return "Gammatone filter banks size = {}, trainable_bins={}".format(
