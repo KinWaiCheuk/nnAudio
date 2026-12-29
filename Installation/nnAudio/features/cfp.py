@@ -3,7 +3,7 @@ import torch
 import torch.nn as nn
 import time
 from ..utils import *
-from ..utils import _TORCH_GTE_1_7
+from ..utils import _TORCH_GTE_1_7, _sqrt_power
 import scipy
 
 # PyTorch 1.6 always returns real/imaginary pairs.
@@ -173,7 +173,7 @@ class Combined_Frequency_Periodicity(nn.Module):
             pad_mode="constant",
             **_STFT_OPTIONS,
         )
-        tfr0 = torch.sqrt(tfr0.pow(2).sum(-1)) / torch.norm(
+        tfr0 = _sqrt_power(tfr0.pow(2).sum(-1)) / torch.norm(
             h
         )  # calcuate magnitude
         tfr0 = tfr0.transpose(1, 2)[
@@ -422,7 +422,7 @@ class CFP(nn.Module):
             pad_mode="constant",
             **_STFT_OPTIONS,
         )
-        tfr0 = torch.sqrt(tfr0.pow(2).sum(-1)) / torch.norm(
+        tfr0 = _sqrt_power(tfr0.pow(2).sum(-1)) / torch.norm(
             h
         )  # calcuate magnitude
         tfr0 = tfr0.transpose(

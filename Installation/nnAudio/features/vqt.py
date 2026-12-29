@@ -4,7 +4,7 @@ import numpy as np
 from time import time
 from ..librosa_functions import * 
 from ..utils import * 
-from ..utils import _early_downsample_rate
+from ..utils import _early_downsample_rate, _sqrt_power
 from .cqt import _cqt_octaves
 
 
@@ -216,7 +216,7 @@ class VQT(torch.nn.Module):
         if output_format=='Magnitude':
             if self.trainable==False:
                 # Getting CQT Amplitude
-                return torch.sqrt(vqt.pow(2).sum(-1))
+                return _sqrt_power(vqt.pow(2).sum(-1))
             else:
                 return torch.sqrt(vqt.pow(2).sum(-1) + 1e-8)
 
