@@ -118,7 +118,7 @@ class Combined_Frequency_Periodicity(nn.Module):
             fc / fr
         )  # index to filter out top fc_idx and bottom fc_idx bins
         self.HighFreqIdx = int(round((1 / tc) / fr) + 1)
-        self.HighQuefIdx = int(round(fs / fc) + 1)
+        self.HighQuefIdx = min(int(round(fs / fc) + 1), int(round(self.N / 2)))
 
         # attributes to be returned
         self.f = self.f[: self.HighFreqIdx]
@@ -136,7 +136,7 @@ class Combined_Frequency_Periodicity(nn.Module):
         )
 
     def _CFP(self, spec):
-        spec = torch.relu(spec).pow(self.g[0])
+        spec = self.nonlinear_func(spec, self.g[0], 0)
 
         if self.NumofLayer >= 2:
             for gc in range(1, self.NumofLayer):
@@ -211,15 +211,16 @@ class Combined_Frequency_Periodicity(nn.Module):
 
     def nonlinear_func(self, X, g, cutoff):
         cutoff = int(cutoff)
+        if cutoff > 0:
+            X = X[:, :, cutoff : X.shape[2] - cutoff]
         if g != 0:
             # Autograd needs relu's output, so don't zero the cutoff bins in place.
             # Padding the other bins also avoids keeping a second copy for backward.
-            X = torch.relu(X[:, :, cutoff : X.shape[2] - cutoff]).pow(g)
-            X = nn.functional.pad(X, (cutoff, cutoff))
+            X = torch.relu(X).pow(g)
         else:  # when g=0, it converges to log
-            X = torch.log(X.relu() + epsilon)
-            X[:, :, :cutoff] = 0
-            X[:, :, -cutoff:] = 0
+            X = torch.log(torch.relu(X) + epsilon)
+        if cutoff > 0:
+            X = nn.functional.pad(X, (cutoff, cutoff))
         return X
 
     def create_logfreq_matrix(self, f, q, fr, fc, tc, NumPerOct, fs):
@@ -260,10 +261,9 @@ class Combined_Frequency_Periodicity(nn.Module):
         f = 1 / q  # divide by 0, do I need to fix this?
         quef_band_transformation = np.zeros((Nest - 1, len(f)), dtype=np.double)
         for i in range(1, Nest - 1):
-            for j in range(
-                int(round(fs / central_freq[i + 1])),
-                int(round(fs / central_freq[i - 1]) + 1),
-            ):
+            l = max(0, int(round(fs / central_freq[i + 1])))
+            r = min(len(f), int(round(fs / central_freq[i - 1]) + 1))
+            for j in range(l, r):
                 if f[j] > central_freq[i - 1] and f[j] < central_freq[i]:
                     quef_band_transformation[i, j] = (f[j] - central_freq[i - 1]) / (
                         central_freq[i] - central_freq[i - 1]
@@ -367,7 +367,7 @@ class CFP(nn.Module):
             fc / fr
         )  # index to filter out top fc_idx and bottom fc_idx bins
         self.HighFreqIdx = int(round((1 / tc) / fr) + 1)
-        self.HighQuefIdx = int(round(fs / fc) + 1)
+        self.HighQuefIdx = min(int(round(fs / fc) + 1), int(round(self.N / 2)))
 
         # attributes to be returned
         self.f = self.f[: self.HighFreqIdx]
@@ -385,7 +385,7 @@ class CFP(nn.Module):
         )
 
     def _CFP(self, spec):
-        spec = torch.relu(spec).pow(self.g[0])
+        spec = self.nonlinear_func(spec, self.g[0], 0)
 
         if self.NumofLayer >= 2:
             for gc in range(1, self.NumofLayer):
@@ -458,15 +458,16 @@ class CFP(nn.Module):
 
     def nonlinear_func(self, X, g, cutoff):
         cutoff = int(cutoff)
+        if cutoff > 0:
+            X = X[:, :, cutoff : X.shape[2] - cutoff]
         if g != 0:
             # Autograd needs relu's output, so don't zero the cutoff bins in place.
             # Padding the other bins also avoids keeping a second copy for backward.
-            X = torch.relu(X[:, :, cutoff : X.shape[2] - cutoff]).pow(g)
-            X = nn.functional.pad(X, (cutoff, cutoff))
+            X = torch.relu(X).pow(g)
         else:  # when g=0, it converges to log
-            X = torch.log(X.relu() + epsilon)
-            X[:, :, :cutoff] = 0
-            X[:, :, -cutoff:] = 0
+            X = torch.log(torch.relu(X) + epsilon)
+        if cutoff > 0:
+            X = nn.functional.pad(X, (cutoff, cutoff))
         return X
 
     def create_logfreq_matrix(self, f, q, fr, fc, tc, NumPerOct, fs):
@@ -507,10 +508,9 @@ class CFP(nn.Module):
         f = 1 / q  # divide by 0, do I need to fix this?
         quef_band_transformation = np.zeros((Nest - 1, len(f)), dtype=np.double)
         for i in range(1, Nest - 1):
-            for j in range(
-                int(round(fs / central_freq[i + 1])),
-                int(round(fs / central_freq[i - 1]) + 1),
-            ):
+            l = max(0, int(round(fs / central_freq[i + 1])))
+            r = min(len(f), int(round(fs / central_freq[i - 1]) + 1))
+            for j in range(l, r):
                 if f[j] > central_freq[i - 1] and f[j] < central_freq[i]:
                     quef_band_transformation[i, j] = (f[j] - central_freq[i - 1]) / (
                         central_freq[i] - central_freq[i - 1]
