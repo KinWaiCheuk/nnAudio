@@ -239,3 +239,97 @@ def test_cfp_nonlinear_func_log_cutoff(device, cls, cutoff):
     assert x.grad.device == device
     assert torch.isfinite(x.grad).all() and x.grad.abs().max() > 0
 
+
+@pytest.mark.parametrize("cls", [Combined_Frequency_Periodicity, CFP])
+@pytest.mark.parametrize(
+    "fs,fr,fc",
+    [
+        (8000, 20, 40),
+        (8000, 20, 30),
+        (16000, 50, 80),
+        (8000, 20, 5),
+    ],
+)
+def test_cfp_low_fc_quefrency_bounds(device, cls, fs, fr, fc):
+    layer = cls(
+        fs=fs, fr=fr, hop_length=32, window_size=257, fc=fc, NumPerOct=12
+    ).to(device)
+    half_n = int(round(layer.N / 2))
+    assert layer.HighQuefIdx == half_n
+    assert layer.quef2logfreq_matrix.shape[1] == half_n
+
+    torch.manual_seed(0)
+    x = torch.randn(2, 2049).to(device).requires_grad_()
+    out = layer(x)
+    y = out[0] if isinstance(out, tuple) else out
+
+    assert y.device == device and torch.isfinite(y).all()
+    assert y.abs().max() > 0
+
+    y.square().mean().backward()
+    assert x.grad.device == device
+    assert torch.isfinite(x.grad).all() and x.grad.abs().max() > 0
+
+    if (fs, fr, fc) == (8000, 20, 30):
+        # One octave up (fc=60) shares the exact same log-frequency grid from bin 12 onward.
+        ref = cls(
+            fs=fs, fr=fr, hop_length=32, window_size=257, fc=60, NumPerOct=12
+        ).to(device)
+        assert torch.equal(
+            layer.quef2logfreq_matrix[13:, : ref.HighQuefIdx],
+            ref.quef2logfreq_matrix[1:],
+        )
+        assert layer.quef2logfreq_matrix[13:, ref.HighQuefIdx :].abs().max() == 0
+        # Bands whose upper edge lies below fs / (half_n - 1) have no resolvable quefrency bin.
+        assert layer.quef2logfreq_matrix[1:4].abs().max() == 0
+
+
+@pytest.mark.parametrize("cls", [Combined_Frequency_Periodicity, CFP])
+def test_cfp_low_fc_zero_cutoff_log_compression(device, cls):
+    layer = cls(
+        fs=8000,
+        fr=20,
+        hop_length=32,
+        window_size=257,
+        fc=8,
+        g=[0.24, 0.6, 0],
+        NumPerOct=12,
+    ).to(device)
+    assert layer.fc_idx == 0
+
+    torch.manual_seed(0)
+    x = torch.randn(2, 2049).to(device).requires_grad_()
+    out = layer(x)
+    y = out[0] if isinstance(out, tuple) else out
+
+    assert y.device == device and torch.isfinite(y).all()
+    assert y.abs().max() > 0
+
+    y.square().mean().backward()
+    assert x.grad.device == device
+    assert torch.isfinite(x.grad).all() and x.grad.abs().max() > 0
+
+
+@pytest.mark.parametrize("cls", [Combined_Frequency_Periodicity, CFP])
+def test_cfp_default_state_dict_compatibility(device, cls):
+    layer = cls().to(device)
+    state = layer.state_dict()
+    assert layer.HighQuefIdx == 201
+    assert set(state.keys()) == {"h", "freq2logfreq_matrix", "quef2logfreq_matrix"}
+    assert state["h"].shape == (2049,)
+    assert state["freq2logfreq_matrix"].shape == (174, 501)
+    assert state["quef2logfreq_matrix"].shape == (174, 201)
+
+    reloaded = cls().to(device)
+    reloaded.load_state_dict(state, strict=True)
+
+    torch.manual_seed(0)
+    x = torch.randn(1, 8000).to(device)
+    expected = layer(x)
+    actual = reloaded(x)
+    expected = expected if isinstance(expected, tuple) else (expected,)
+    actual = actual if isinstance(actual, tuple) else (actual,)
+    for a, e in zip(actual, expected):
+        assert a.device == device and torch.equal(a, e)
+
+

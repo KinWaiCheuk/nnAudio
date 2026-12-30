@@ -118,7 +118,7 @@ class Combined_Frequency_Periodicity(nn.Module):
             fc / fr
         )  # index to filter out top fc_idx and bottom fc_idx bins
         self.HighFreqIdx = int(round((1 / tc) / fr) + 1)
-        self.HighQuefIdx = int(round(fs / fc) + 1)
+        self.HighQuefIdx = min(int(round(fs / fc) + 1), int(round(self.N / 2)))
 
         # attributes to be returned
         self.f = self.f[: self.HighFreqIdx]
@@ -261,10 +261,9 @@ class Combined_Frequency_Periodicity(nn.Module):
         f = 1 / q  # divide by 0, do I need to fix this?
         quef_band_transformation = np.zeros((Nest - 1, len(f)), dtype=np.double)
         for i in range(1, Nest - 1):
-            for j in range(
-                int(round(fs / central_freq[i + 1])),
-                int(round(fs / central_freq[i - 1]) + 1),
-            ):
+            l = max(0, int(round(fs / central_freq[i + 1])))
+            r = min(len(f), int(round(fs / central_freq[i - 1]) + 1))
+            for j in range(l, r):
                 if f[j] > central_freq[i - 1] and f[j] < central_freq[i]:
                     quef_band_transformation[i, j] = (f[j] - central_freq[i - 1]) / (
                         central_freq[i] - central_freq[i - 1]
@@ -368,7 +367,7 @@ class CFP(nn.Module):
             fc / fr
         )  # index to filter out top fc_idx and bottom fc_idx bins
         self.HighFreqIdx = int(round((1 / tc) / fr) + 1)
-        self.HighQuefIdx = int(round(fs / fc) + 1)
+        self.HighQuefIdx = min(int(round(fs / fc) + 1), int(round(self.N / 2)))
 
         # attributes to be returned
         self.f = self.f[: self.HighFreqIdx]
@@ -509,10 +508,9 @@ class CFP(nn.Module):
         f = 1 / q  # divide by 0, do I need to fix this?
         quef_band_transformation = np.zeros((Nest - 1, len(f)), dtype=np.double)
         for i in range(1, Nest - 1):
-            for j in range(
-                int(round(fs / central_freq[i + 1])),
-                int(round(fs / central_freq[i - 1]) + 1),
-            ):
+            l = max(0, int(round(fs / central_freq[i + 1])))
+            r = min(len(f), int(round(fs / central_freq[i - 1]) + 1))
+            for j in range(l, r):
                 if f[j] > central_freq[i - 1] and f[j] < central_freq[i]:
                     quef_band_transformation[i, j] = (f[j] - central_freq[i - 1]) / (
                         central_freq[i] - central_freq[i - 1]
