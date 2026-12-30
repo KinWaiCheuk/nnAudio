@@ -23,7 +23,7 @@ class Griffin_Lim(nn.Module):
         The number of iterations for Griffin-Lim. The default value is ``32``
 
     hop_length : int
-        The hop (or stride) size. Default value is ``None`` which is equivalent to ``n_fft//4``.
+        The hop (or stride) size. Default value is ``None`` which is equivalent to ``win_length//4``.
         Please make sure the value is the same as the forward STFT.
 
     window : str
@@ -71,7 +71,7 @@ class Griffin_Lim(nn.Module):
         else:
             self.win_length = win_length
         if hop_length == None:
-            self.hop_length = n_fft // 4
+            self.hop_length = int(self.win_length // 4)
         else:
             self.hop_length = hop_length
 
@@ -96,8 +96,14 @@ class Griffin_Lim(nn.Module):
 
         # torch.polar has no bfloat16 kernel, nor float16 on CPU: compute half input in float32
         if S.dtype in (torch.float16, torch.bfloat16):
-            return self.forward(S.float()).to(S.dtype)
+            if S.device.type in ("cpu", "cuda") and hasattr(torch, "autocast"):
+                with torch.autocast(S.device.type, enabled=False):
+                    return self._griffin_lim(S.float()).to(S.dtype)
+            return self._griffin_lim(S.float()).to(S.dtype)
 
+        return self._griffin_lim(S)
+
+    def _griffin_lim(self, S):
         # PyTorch 1.11 and 1.12 trim the last sample of an uncentered inverse
         # unless given the full length. The next STFT then loses a frame.
         length = None
