@@ -159,3 +159,83 @@ def test_cfp_numpy_reference(device, cls):
     for value, ref in zip(values, refs):
         assert value.device == device and value.dtype == x.dtype
         np.testing.assert_allclose(value.cpu(), ref, rtol=1e-5, atol=1e-7)
+
+
+@pytest.mark.parametrize("cls", [Combined_Frequency_Periodicity, CFP])
+@pytest.mark.parametrize("g", [[0, 0.6, 1], [0, 0, 1]])
+def test_cfp_log_compression_first_layer(device, cls, g):
+    layer = cls(
+        fs=8000, fr=20, hop_length=32, window_size=257, g=g, NumPerOct=12
+    ).to(device)
+    torch.manual_seed(0)
+    x = torch.randn(2, 2049).to(device).requires_grad_()
+    out = layer(x)
+    y = out[0] if isinstance(out, tuple) else out
+
+    assert y.device == device and torch.isfinite(y).all()
+    assert y.abs().max() > 0
+
+    y.square().mean().backward()
+    assert x.grad.device == device
+    assert torch.isfinite(x.grad).all() and x.grad.abs().max() > 0
+
+
+@pytest.mark.parametrize("cls", [Combined_Frequency_Periodicity, CFP])
+def test_cfp_log_compression_matches_numpy(device, cls):
+    layer = cls(
+        fs=8000, fr=20, hop_length=32, window_size=257, g=[0, 0.6, 1], NumPerOct=12
+    ).to(device).double()
+    torch.manual_seed(0)
+    x = torch.randn(2, 1025, dtype=torch.float64).to(device)
+    actual = layer(x)
+
+    size = layer.N
+    padded = np.pad(x.cpu().numpy(), ((0, 0), (size // 2, size // 2)))
+    frames = np.stack([padded[:, i : i + size] for i in range(0, x.size(-1), 32)], axis=1)
+    if cls is Combined_Frequency_Periodicity:
+        frames = frames[:, 1:-1]
+    padding = size - layer.window_size
+    window = np.pad(layer.h.cpu().numpy(), (padding // 2, padding - padding // 2))
+    raw = np.abs(np.fft.fft(frames * window)) / np.linalg.norm(window)
+    spec = np.log(np.maximum(raw, 0) + 1e-8)
+
+    def transform(a, cutoff, power):
+        result = np.fft.fft(a).real / np.sqrt(size)
+        result[..., :cutoff] = result[..., -cutoff:] = 0
+        return np.maximum(result, 0) ** power
+
+    quef = transform(spec, 8, 0.6)
+    spec = transform(quef, 4, 1)
+    freq = layer.freq2logfreq_matrix.cpu().numpy()
+    quef_map = layer.quef2logfreq_matrix.cpu().numpy()
+    f0 = freq @ raw[..., : freq.shape[1]].transpose(0, 2, 1)
+    f1 = freq @ spec[..., : freq.shape[1]].transpose(0, 2, 1)
+    q = quef_map @ quef[..., : quef_map.shape[1]].transpose(0, 2, 1)
+    refs = (f1 * q, f0, f1, q)
+    values = actual if cls is Combined_Frequency_Periodicity else (actual,)
+    for value, ref in zip(values, refs):
+        assert value.device == device and value.dtype == x.dtype
+        np.testing.assert_allclose(value.cpu(), ref, rtol=1e-5, atol=1e-7)
+
+
+@pytest.mark.parametrize("cls", [Combined_Frequency_Periodicity, CFP])
+@pytest.mark.parametrize("cutoff", [0, 4])
+def test_cfp_nonlinear_func_log_cutoff(device, cls, cutoff):
+    layer = cls(
+        fs=8000, fr=20, hop_length=32, window_size=257, NumPerOct=12
+    ).to(device)
+    torch.manual_seed(0)
+    x = torch.randn(2, 5, 32).to(device).requires_grad_()
+    y = layer.nonlinear_func(x, 0, cutoff)
+
+    expected = torch.log(torch.relu(x.detach()) + 1e-8)
+    if cutoff > 0:
+        expected[:, :, :cutoff] = 0
+        expected[:, :, -cutoff:] = 0
+
+    assert y.device == device
+    assert torch.allclose(y, expected)
+    y.square().mean().backward()
+    assert x.grad.device == device
+    assert torch.isfinite(x.grad).all() and x.grad.abs().max() > 0
+
