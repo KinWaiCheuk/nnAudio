@@ -1,3 +1,5 @@
+import warnings
+
 import pytest
 import numpy as np
 import torch
@@ -157,3 +159,183 @@ def test_griffin_lim_default_hop_length_reconstruction(
     )
     assert sc < 0.3
     assert sc < 1.5 * sc_ref
+
+
+def _is_autocast_enabled(device_type):
+    if hasattr(torch, "is_autocast_enabled"):
+        try:
+            return torch.is_autocast_enabled(device_type)
+        except TypeError:
+            if device_type == "cuda":
+                return torch.is_autocast_enabled()
+    if device_type == "cpu" and hasattr(torch, "is_autocast_cpu_enabled"):
+        return torch.is_autocast_cpu_enabled()
+    return False
+
+
+def _get_autocast_dtype(device_type):
+    if hasattr(torch, "get_autocast_dtype"):
+        try:
+            return torch.get_autocast_dtype(device_type)
+        except TypeError:
+            pass
+    if device_type == "cpu" and hasattr(torch, "get_autocast_cpu_dtype"):
+        return torch.get_autocast_cpu_dtype()
+    if device_type == "cuda" and hasattr(torch, "get_autocast_gpu_dtype"):
+        return torch.get_autocast_gpu_dtype()
+    return None
+
+
+def _supported_autocast_dtypes(device):
+    device_type = device.type
+    if device_type not in ("cpu", "cuda") or not hasattr(torch, "autocast"):
+        return []
+    supported = []
+    for ac_dtype in (torch.float16, torch.bfloat16):
+        if device_type == "cuda" and ac_dtype == torch.bfloat16:
+            with torch.cuda.device(device):
+                if not (
+                    hasattr(torch.cuda, "is_bf16_supported")
+                    and torch.cuda.is_bf16_supported()
+                ):
+                    continue
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                with torch.autocast(device_type, dtype=ac_dtype):
+                    if (
+                        _is_autocast_enabled(device_type)
+                        and _get_autocast_dtype(device_type) == ac_dtype
+                    ):
+                        supported.append(ac_dtype)
+        except (RuntimeError, TypeError, ValueError):
+            pass
+    return supported
+
+
+@pytest.mark.parametrize("dtype", dtypes, ids=str)
+def test_griffin_lim_subclass_forward_runs_once(device, dtype):
+    class GainGriffinLim(Griffin_Lim):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.calls = 0
+
+        def forward(self, S):
+            self.calls += 1
+            return super().forward(S) * 2.0
+
+    class ScaledGriffinLim(Griffin_Lim):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.calls = 0
+
+        def forward(self, S, scale):
+            self.calls += 1
+            return super().forward(S) * scale
+
+    options = dict(n_fft=128, hop_length=32, n_iter=2, device=device)
+    plain = Griffin_Lim(**options).to(device)
+    gained = GainGriffinLim(**options).to(device)
+    scaled = ScaledGriffinLim(**options).to(device)
+
+    torch.manual_seed(0)
+    S = torch.rand(2, 65, 16, device=device).to(dtype)
+    check_dtype = torch.float64 if dtype == torch.float64 else torch.float32
+
+    with torch.no_grad():
+        torch.manual_seed(42)
+        expected_gain = plain(S) * 2.0
+        torch.manual_seed(42)
+        actual_gain = gained(S)
+    assert gained.calls == 1
+    assert actual_gain.device == device and actual_gain.dtype == dtype
+    assert actual_gain.shape == expected_gain.shape
+    assert torch.equal(actual_gain.to(check_dtype), expected_gain.to(check_dtype))
+
+    with torch.no_grad():
+        torch.manual_seed(42)
+        expected_scaled = plain(S) * 0.5
+        torch.manual_seed(42)
+        actual_scaled = scaled(S, 0.5)
+    assert scaled.calls == 1
+    assert actual_scaled.device == device and actual_scaled.dtype == dtype
+    assert actual_scaled.shape == expected_scaled.shape
+    assert torch.equal(actual_scaled.to(check_dtype), expected_scaled.to(check_dtype))
+
+
+@pytest.mark.parametrize(
+    "dtype", [torch.float16, torch.bfloat16], ids=["float16", "bfloat16"]
+)
+def test_griffin_lim_half_precision_autocast_and_parity(device, dtype, monkeypatch):
+    layer = Griffin_Lim(n_fft=128, hop_length=32, n_iter=4, device=device).to(device)
+    torch.manual_seed(0)
+    S = (torch.rand(2, 65, 20, device=device) * 10.0).to(dtype)
+    S.requires_grad_()
+
+    with torch.no_grad():
+        torch.manual_seed(123)
+        expected = layer(S.detach().float()).to(dtype)
+
+    torch.manual_seed(123)
+    out = layer(S)
+    assert out.device == device
+    assert out.dtype == dtype and out.shape == expected.shape
+    assert torch.isfinite(out.float()).all()
+    assert torch.equal(out.float(), expected.float())
+
+    out.float().square().mean().backward()
+    assert S.grad is not None
+    assert S.grad.device == device and S.grad.dtype == dtype
+    assert torch.isfinite(S.grad.float()).all()
+    assert S.grad.float().abs().max() > 0
+
+    real_istft = torch.istft
+    for ac_dtype in _supported_autocast_dtypes(device):
+        istft_autocast_states = []
+
+        def tracked_istft(*args, **kwargs):
+            istft_autocast_states.append(_is_autocast_enabled(device.type))
+            return real_istft(*args, **kwargs)
+
+        with monkeypatch.context() as mp:
+            mp.setattr(torch, "istft", tracked_istft)
+            with torch.autocast(device.type, dtype=ac_dtype):
+                with torch.no_grad():
+                    torch.manual_seed(123)
+                    ac_out = layer(S.detach())
+                assert _is_autocast_enabled(device.type)
+                assert _get_autocast_dtype(device.type) == ac_dtype
+        assert not _is_autocast_enabled(device.type)
+        assert istft_autocast_states
+        assert not any(istft_autocast_states)
+        assert ac_out.device == device
+        assert ac_out.dtype == dtype and ac_out.shape == expected.shape
+        assert torch.isfinite(ac_out.float()).all()
+        assert torch.equal(ac_out.float(), expected.float())
+
+
+def test_griffin_lim_state_dict_and_float_dtypes(device):
+    layer = Griffin_Lim(n_fft=128, hop_length=32, n_iter=2, device=device).to(device)
+    state = layer.state_dict()
+    assert state == {}
+
+    restored = Griffin_Lim(n_fft=128, hop_length=32, n_iter=2, device=device).to(device)
+    restored.load_state_dict(state)
+
+    for dtype in (torch.float32, torch.float64):
+        torch.manual_seed(0)
+        S = torch.rand(2, 65, 16, device=device, dtype=dtype, requires_grad=True)
+        with torch.no_grad():
+            torch.manual_seed(7)
+            ref = layer(S.detach())
+        torch.manual_seed(7)
+        out = restored(S)
+        assert out.device == device and out.dtype == dtype
+        assert torch.isfinite(out).all()
+        assert torch.equal(out, ref)
+
+        out.square().mean().backward()
+        assert S.grad is not None
+        assert S.grad.device == device and S.grad.dtype == dtype
+        assert torch.isfinite(S.grad).all()
+        assert S.grad.abs().max() > 0

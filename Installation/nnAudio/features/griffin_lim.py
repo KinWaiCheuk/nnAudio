@@ -96,8 +96,14 @@ class Griffin_Lim(nn.Module):
 
         # torch.polar has no bfloat16 kernel, nor float16 on CPU: compute half input in float32
         if S.dtype in (torch.float16, torch.bfloat16):
-            return self.forward(S.float()).to(S.dtype)
+            if S.device.type in ("cpu", "cuda") and hasattr(torch, "autocast"):
+                with torch.autocast(S.device.type, enabled=False):
+                    return self._griffin_lim(S.float()).to(S.dtype)
+            return self._griffin_lim(S.float()).to(S.dtype)
 
+        return self._griffin_lim(S)
+
+    def _griffin_lim(self, S):
         # PyTorch 1.11 and 1.12 trim the last sample of an uncentered inverse
         # unless given the full length. The next STFT then loses a frame.
         length = None
