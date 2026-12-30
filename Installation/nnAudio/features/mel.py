@@ -184,12 +184,16 @@ class MelSpectrogram(nn.Module):
         x = broadcast_dim(x)
         # older PyTorch has no CPU half kernel for matmul: compute half input in float32
         if x.device.type == "cpu" and x.dtype in (torch.float16, torch.bfloat16):
-            return self.forward(x.float()).to(x.dtype)
+            if hasattr(torch, "autocast"):
+                with torch.autocast("cpu", enabled=False):
+                    return self._melspectrogram(x.float()).to(x.dtype)
+            return self._melspectrogram(x.float()).to(x.dtype)
 
+        return self._melspectrogram(x)
+
+    def _melspectrogram(self, x):
         spec = self.stft(x, output_format="Magnitude") ** self.power
-
-        melspec = torch.matmul(self.mel_basis.to(spec.dtype), spec)
-        return melspec
+        return torch.matmul(self.mel_basis.to(spec.dtype), spec)
 
     def extra_repr(self) -> str:
         return "Mel filter banks size = {}, trainable_mel={}".format(
@@ -325,12 +329,17 @@ class MFCC(nn.Module):
         """
         # older PyTorch has no CPU half kernel for log10: compute half input in float32
         if x.device.type == "cpu" and x.dtype in (torch.float16, torch.bfloat16):
-            return self.forward(x.float()).to(x.dtype)
+            if hasattr(torch, "autocast"):
+                with torch.autocast("cpu", enabled=False):
+                    return self._mfcc(x.float()).to(x.dtype)
+            return self._mfcc(x.float()).to(x.dtype)
 
+        return self._mfcc(x)
+
+    def _mfcc(self, x):
         x = self.melspec_layer(x)
         x = self._power_to_db(x)
-        x = self._dct(x, norm="ortho")[:, : self.m_mfcc, :]
-        return x
+        return self._dct(x, norm="ortho")[:, : self.m_mfcc, :]
 
     def extra_repr(self) -> str:
         return "n_mfcc = {}".format((self.n_mfcc))

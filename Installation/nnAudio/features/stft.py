@@ -298,7 +298,14 @@ class STFT(STFTBase):
         output_format = output_format or self.output_format
         # older PyTorch has no CPU half kernels for padding, conv1d and sqrt: compute half input in float32
         if x.device.type == "cpu" and x.dtype in (torch.float16, torch.bfloat16):
-            return self.forward(x.float(), output_format).to(x.dtype)
+            if hasattr(torch, "autocast"):
+                with torch.autocast("cpu", enabled=False):
+                    return self._stft(x.float(), output_format).to(x.dtype)
+            return self._stft(x.float(), output_format).to(x.dtype)
+
+        return self._stft(x, output_format)
+
+    def _stft(self, x, output_format):
         self.num_samples = x.shape[-1]
 
         x = broadcast_dim(x)
