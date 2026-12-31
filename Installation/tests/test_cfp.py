@@ -15,17 +15,19 @@ example_y, example_sr = librosa.load(librosa.example('vibeace', hq=False))
 @pytest.mark.parametrize("cls", [CFP, Combined_Frequency_Periodicity])
 def test_cfp_float64_input(device, cls):
     # A default (float32) layer should take float64 audio like MelSpectrogram does
-    layer = cls(fs=8000, fr=20, hop_length=32, window_size=257, NumPerOct=12).to(device)
-    signal = torch.randn(2, 2049, device=device)
-    ref = layer(signal)
-    out = layer(signal.double())
+    options = dict(fs=8000, fr=20, hop_length=32, window_size=257, NumPerOct=12)
+    layer = cls(**options).to(device)
+    ref_layer = cls(**options).to(device).double()
+    signal = torch.randn(2, 2049, dtype=torch.float64).to(device)
+    ref = ref_layer(signal)
+    out = layer(signal)
     refs = ref if isinstance(ref, tuple) else (ref,)
     outs = out if isinstance(out, tuple) else (out,)
     assert len(outs) == len(refs)
     for actual, expected in zip(outs, refs):
         assert actual.dtype == torch.float64 and actual.shape == expected.shape
         assert actual.device == device
-        assert torch.allclose(actual.float(), expected, rtol=1e-3, atol=1e-5)
+        assert torch.allclose(actual, expected, rtol=1e-7, atol=1e-10)
 
 
 def test_cfp_original(device):
